@@ -369,7 +369,7 @@ function connectionList(profiles, actions) {
   return el("section", { className: "list" }, [
     el("div", { className: "list-head" }, [
       el("h2", { text: "Connections" }),
-      button("+ Add", () => actions.add(), "btn small primary")
+      el("div", { className: "actions" }, [button("Import", () => actions.import(), "btn small"), button("+ Add", () => actions.add(), "btn small primary")])
     ]),
     profiles.length ? el("ul", { className: "cards" }, profiles.map((p) => card(p, actions))) : el("p", { className: "muted", text: "No connections yet. Add one to get started." }),
     usesBrowser ? el("div", { className: "actions" }, [
@@ -681,6 +681,144 @@ function objectBrowser(profiles, connected, actions) {
   ]);
 }
 
+// src/panel/views/import.ts
+var MAX_BYTES = 1024 * 1024;
+var EXAMPLE = { version: 1, connections: [{ name: "Example", host: "localhost", port: 5432, database: "example", user: "example", password: "replace-me", tls: { mode: "verify-full" }, readOnly: false, production: false, color: "none" }] };
+function parseImport(text, keyringOk) {
+  if (new TextEncoder().encode(text).length > MAX_BYTES) throw new Error("The file is larger than 1 MiB.");
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new Error("Invalid JSON.");
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error("Expected a JSON object.");
+  const input2 = doc;
+  if (input2.version !== 1 || !Array.isArray(input2.connections) || input2.connections.length === 0 || input2.connections.length > 200) throw new Error("Expected version 1 and 1–200 connections.");
+  return input2.connections.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return { profile: {}, invalid: "Expected a connection object." };
+    const p = item;
+    const password = p.password;
+    const invalid = password !== void 0 && (typeof password !== "string" || password.length === 0 || password.length > 1024 || password.includes("\0")) ? "Password must contain 1–1024 characters and no NUL." : void 0;
+    const profile = {
+      name: p.name,
+      host: p.host,
+      port: p.port,
+      database: p.database,
+      user: p.user,
+      auth: { kind: "password", remember: keyringOk && typeof password === "string" && !invalid },
+      tls: p.tls === void 0 ? { mode: "verify-full" } : p.tls,
+      readOnly: p.readOnly === void 0 ? false : p.readOnly,
+      production: p.production === void 0 ? false : p.production,
+      color: p.color === void 0 ? "none" : p.color
+    };
+    return { profile, ...typeof password === "string" ? { password } : {}, ...invalid ? { invalid } : {} };
+  });
+}
+function importView(keyringOk, actions) {
+  let entries = [];
+  const textarea = el("textarea", { className: "input mono", attrs: { rows: "9", spellcheck: "false", autocomplete: "off", "aria-label": "Import JSON" } });
+  const file = el("input", { attrs: { type: "file", accept: ".json,application/json", "aria-label": "Import JSON file" } });
+  const preview = el("div");
+  const message = el("p", { className: "form-message", attrs: { role: "status" } });
+  const apply = button("Import connections", () => {
+    void run();
+  }, "btn primary");
+  apply.disabled = true;
+  const review = () => {
+    entries = [];
+    preview.replaceChildren();
+    apply.disabled = true;
+    try {
+      entries = parseImport(textarea.value, keyringOk);
+      const rows = entries.map((entry, i) => {
+        const name = typeof entry.profile.name === "string" ? entry.profile.name : "(invalid name)";
+        const host = typeof entry.profile.host === "string" ? entry.profile.host : "(invalid host)";
+        const state = entry.invalid ?? (entry.password ? keyringOk ? "password will be saved in the OS keyring" : "password will be omitted: no OS keyring" : "no password");
+        return el("li", { text: `${i + 1}. ${name} — ${host} — ${state}` });
+      });
+      preview.append(el("h3", { text: "Review before importing" }), el("ol", {}, rows));
+      message.textContent = "Existing names are skipped. No connections are opened.";
+      apply.disabled = false;
+    } catch (error) {
+      message.textContent = error instanceof Error ? error.message : "Could not read the import.";
+    }
+  };
+  textarea.addEventListener("input", () => {
+    entries = [];
+    preview.replaceChildren();
+    apply.disabled = true;
+  });
+  file.addEventListener("change", () => {
+    const selected = file.files?.[0];
+    if (!selected) return;
+    if (selected.size > MAX_BYTES) {
+      message.textContent = "The file is larger than 1 MiB.";
+      file.value = "";
+      return;
+    }
+    void selected.text().then((text) => {
+      textarea.value = text;
+      review();
+    }, () => {
+      message.textContent = "Could not read the file.";
+    }).finally(() => {
+      file.value = "";
+    });
+  });
+  const run = async () => {
+    apply.disabled = true;
+    reviewButton.disabled = true;
+    template.disabled = true;
+    file.disabled = true;
+    textarea.disabled = true;
+    cancel.disabled = true;
+    const results = el("ol");
+    preview.replaceChildren(el("h3", { text: "Import results" }), results);
+    textarea.value = "";
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      let status;
+      if (entry.invalid) status = `Not imported: ${entry.invalid}`;
+      else {
+        try {
+          const result = await actions.save(entry.profile, keyringOk ? entry.password : void 0);
+          status = result.ok ? entry.password && !keyringOk ? "Imported without password: no OS keyring." : "Imported." : result.error.code === "duplicate_name" ? "Skipped: name already exists." : `Save failed: ${describeError(result.error)} Check the connection list before retrying.`;
+        } catch {
+          status = "Not imported: the plugin worker did not answer.";
+        }
+      }
+      results.append(el("li", { text: `Connection ${i + 1}: ${status}` }));
+      delete entry.password;
+    }
+    entries = [];
+    message.textContent = "Finished. Delete any import file containing passwords when it is no longer needed.";
+    cancel.disabled = false;
+    cancel.textContent = "Done";
+  };
+  const reviewButton = button("Review", review);
+  const template = button("Use template", () => {
+    textarea.value = JSON.stringify(EXAMPLE, null, 2);
+    entries = [];
+    preview.replaceChildren();
+    apply.disabled = true;
+  });
+  const cancel = button("Cancel", () => {
+    textarea.value = "";
+    entries = [];
+    actions.done();
+  });
+  return el("section", { className: "form" }, [
+    el("h2", { text: "Import connections" }),
+    el("p", { className: "warn", text: "Import files contain plaintext passwords. Keep them private and delete them when no longer needed." }),
+    field("Choose JSON file", file),
+    field("Or paste JSON", textarea),
+    el("div", { className: "actions" }, [template, reviewButton, apply, cancel]),
+    preview,
+    message
+  ]);
+}
+
 // src/panel/main.ts
 var root = document.getElementById("app");
 var REQUEST_TIMEOUT = 6e4;
@@ -786,6 +924,7 @@ async function renderList() {
     tabs("connections"),
     connectionList(data.profiles, {
       add: () => renderForm(null, data.ctx),
+      import: () => renderImport(data.ctx),
       edit: (profile) => renderForm(profile, data.ctx),
       remove: (id) => safely(orca.plugin.request("pg.profiles.delete", { id })),
       test: (id, password) => safely(orca.plugin.request("pg.profiles.test", password ? { id, password } : { id }, { timeoutMs: REQUEST_TIMEOUT })),
@@ -795,6 +934,14 @@ async function renderList() {
     }),
     footer
   );
+}
+function renderImport(ctx) {
+  view = "import";
+  ++revision;
+  show(importView(ctx.keyringOk, {
+    save: (profile, password) => safely(orca.plugin.request("pg.profiles.save", password === void 0 ? { profile } : { profile, password })),
+    done: () => void renderList()
+  }));
 }
 function renderForm(existing, ctx, restored) {
   view = "form";

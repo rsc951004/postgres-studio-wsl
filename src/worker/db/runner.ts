@@ -150,6 +150,7 @@ export class QuerySession {
       if (!autocommit && this.tx === 'idle' && statements.length > 0) {
         await this.#sql.unsafe('begin', [], { prepare: false })
         this.tx = 'active'
+        emit({ tabId, runId, kind: 'tx', tx: this.tx, notices: [] })
       }
       for (const [index, statement] of statements.entries()) {
         if (running.cancelled) break
@@ -159,7 +160,9 @@ export class QuerySession {
           const stored = mayReturnRows(statement.text)
             ? await this.#cursorQuery(statement.text, rowLimit, running)
             : await this.#plainQuery(statement.text, rowLimit, running)
+          const previousTx = this.tx
           this.tx = nextTxState(this.tx, stored.result.command, statement.text)
+          if (this.tx !== previousTx) emit({ tabId, runId, kind: 'tx', tx: this.tx, notices: [] })
           stored.result.index = index
           stored.result.ms = Date.now() - t0
           this.#latest.results.push(stored)

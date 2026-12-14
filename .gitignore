@@ -32,3 +32,8 @@ desktop.ini
 
 # NOTE: dist/ IS committed on purpose — Orca installs from the git tag and runs dist/ as is.
 .pgstudio/
+
+# Connection import files can contain plaintext passwords.
+connections*.json
+!examples/connections.example.json
+*.connections.json

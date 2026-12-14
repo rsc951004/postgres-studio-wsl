@@ -20598,6 +20598,7 @@ var QuerySession = class {
       if (!autocommit && this.tx === "idle" && statements.length > 0) {
         await this.#sql.unsafe("begin", [], { prepare: false });
         this.tx = "active";
+        emit({ tabId, runId, kind: "tx", tx: this.tx, notices: [] });
       }
       for (const [index, statement2] of statements.entries()) {
         if (running.cancelled) break;
@@ -20605,7 +20606,9 @@ var QuerySession = class {
         const t0 = Date.now();
         try {
           const stored = mayReturnRows(statement2.text) ? await this.#cursorQuery(statement2.text, rowLimit, running) : await this.#plainQuery(statement2.text, rowLimit, running);
+          const previousTx = this.tx;
           this.tx = nextTxState(this.tx, stored.result.command, statement2.text);
+          if (this.tx !== previousTx) emit({ tabId, runId, kind: "tx", tx: this.tx, notices: [] });
           stored.result.index = index;
           stored.result.ms = Date.now() - t0;
           this.#latest.results.push(stored);
@@ -20961,6 +20964,96 @@ async function writeExclusive(path, text5) {
   }
 }
 
+// src/worker/runtime.ts
+import { createHash as createHash2, randomUUID as randomUUID3 } from "node:crypto";
+
+// src/worker/history.ts
+var KEY = "query-execution-log-v1";
+var LIMIT = 50;
+var ExecutionHistory = class {
+  constructor(storage) {
+    this.storage = storage;
+    this.#ready = storage.get(KEY).then((value2) => {
+      if (Array.isArray(value2)) this.#log = value2.slice(0, LIMIT).filter((x) => x && typeof x.tabId === "string" && typeof x.runId === "string" && typeof x.started === "number").map((x) => ({ ...x, status: x.status === "running" ? "unknown" : x.status }));
+    }).catch(() => void 0);
+  }
+  storage;
+  #log = [];
+  #live = /* @__PURE__ */ new Map();
+  #failed = /* @__PURE__ */ new Set();
+  #ready;
+  #write = Promise.resolve();
+  async ready() {
+    await this.#ready;
+  }
+  #persist() {
+    const data = structuredClone(this.#log);
+    this.#write = this.#write.catch(() => void 0).then(() => this.storage.set(KEY, data));
+    return this.#write;
+  }
+  async begin(log, snippet) {
+    await this.ready();
+    const item = { ...log, status: "running", commands: [], omitted: 0, elapsed: 0 };
+    const previous2 = this.#live.get(item.tabId);
+    this.#log = [item, ...this.#log].slice(0, LIMIT);
+    this.#live.set(item.tabId, { ...item, commands: [], events: [], snippet, available: true });
+    try {
+      await this.#persist();
+    } catch (error2) {
+      this.#log = this.#log.filter((entry) => entry !== item);
+      if (this.#live.get(item.tabId)?.runId === item.runId) {
+        if (previous2) this.#live.set(item.tabId, previous2);
+        else this.#live.delete(item.tabId);
+      }
+      throw error2;
+    }
+  }
+  event(event) {
+    const live = this.#live.get(event.tabId);
+    const log = this.#log.find((x) => x.runId === event.runId && x.tabId === event.tabId);
+    if (!live || !log || live.runId !== event.runId) return;
+    if (live.events.length < 3e3) live.events.push(event);
+    if (event.kind === "tx") {
+      log.tx = live.tx = event.tx;
+    } else if (event.kind === "statement") {
+      const command = event.result.command.toUpperCase().replace(/[^A-Z ]/g, "").slice(0, 48);
+      if (log.commands.length < 200) log.commands.push({ command, count: event.result.count });
+      else log.omitted++;
+      live.commands = [...log.commands];
+      live.omitted = log.omitted;
+    } else if (event.kind === "error") {
+      this.#failed.add(event.runId);
+    } else {
+      log.elapsed = live.elapsed = event.ms;
+      log.tx = live.tx = event.tx;
+      log.status = live.status = event.cancelled ? "cancelled" : this.#failed.has(event.runId) ? "failed" : "finished";
+      this.#failed.delete(event.runId);
+    }
+    void this.#persist().catch(() => void 0);
+  }
+  transaction(tabId, tx) {
+    const live = this.#live.get(tabId);
+    const log = this.#log.find((x) => x.tabId === tabId && x.runId === live?.runId);
+    if (live && log) {
+      live.tx = log.tx = tx;
+      void this.#persist().catch(() => void 0);
+    }
+  }
+  async list() {
+    await this.ready();
+    return this.#log.map((item) => {
+      const live = this.#live.get(item.tabId);
+      return live?.runId === item.runId ? structuredClone(live) : { ...structuredClone(item), events: [], snippet: "", available: false };
+    });
+  }
+  hasLive(tabId) {
+    return this.#live.has(tabId);
+  }
+  release(tabId) {
+    this.#live.delete(tabId);
+  }
+};
+
 // src/worker/hosts.ts
 import { execFile as execFile2 } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -21067,6 +21160,7 @@ function createRuntime(orca, deps = {}) {
     get: (key2) => orca.storage.get(key2),
     set: (key2, value2) => orca.storage.set(key2, value2)
   });
+  const history = new ExecutionHistory({ get: (key2) => orca.storage.get(key2), set: (key2, value2) => orca.storage.set(key2, value2) });
   const state = { connected: 0, browser: 0, tabs: 0 };
   const sessions = /* @__PURE__ */ new Map();
   const live = new LiveConnections(() => {
@@ -21083,6 +21177,7 @@ function createRuntime(orca, deps = {}) {
     const session = sessions.get(tabId);
     if (!session) return;
     sessions.delete(tabId);
+    history.release(tabId);
     await session.close();
     live.forget(`tab:${tabId}`);
     countChanged();
@@ -21367,72 +21462,96 @@ LIMIT 100;
     const value2 = Number(settings[key2]);
     return Number.isInteger(value2) && value2 >= 0 && value2 <= max2 ? value2 : fallback;
   };
-  let runCounter = 0;
+  const starting = /* @__PURE__ */ new Set();
+  orca.panels.handle("pg.query.fingerprint", (input) => settle(async () => {
+    if (typeof input?.text !== "string" || input.text.length > 2e6) throw new StudioError("invalid_profile", { field: "document", detail: "Document is too large to identify." });
+    return createHash2("sha256").update(input.text, "utf8").digest("hex");
+  }));
+  orca.panels.handle("pg.query.history", () => history.list());
   orca.panels.handle(
     "pg.query.run",
     (input) => settle(async () => {
       if (!deps.driver) throw new StudioError("internal");
       const tabId = tabIdOf(input?.tabId);
       const script = typeof input?.sql === "string" ? input.sql : "";
+      const hash = input?.documentHash ?? randomUUID3().replace(/-/g, "").repeat(2);
+      if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) throw new StudioError("invalid_profile", { field: "documentHash" });
       if (script.length > MAX_SCRIPT) throw new StudioError("invalid_profile", { field: "sql", detail: "Scripts over 60 KB cannot be run from the editor yet." });
-      const baseOffset = Number.isInteger(input?.baseOffset) && (input?.baseOffset ?? -1) >= 0 ? input?.baseOffset : 0;
-      const requestedId = typeof input?.profileId === "string" ? input.profileId : "";
-      const created = generation(requestedId);
-      const database = databaseName(input?.database);
-      const stored = await profiles.get(requestedId);
-      const profile = database ? { ...stored, database } : stored;
-      const settings = orca.grantedCapabilities.includes("settings:own") ? await orca.settings.get() : {};
-      const rowLimit = Math.max(1, numberSetting(settings, "rowLimit", 1e3, 1e6));
-      const timeoutSec = profile.production ? numberSetting(settings, "productionStatementTimeoutSec", 60, 86400) : numberSetting(settings, "statementTimeoutSec", 0, 86400);
-      if (profile.readOnly) {
-        const bypass = readOnlyBypass(script);
-        if (bypass) {
-          throw new StudioError("read_only_violation", { detail: `statement ${bypass.statementIndex + 1}: ${bypass.snippet}` });
-        }
-      }
-      if (input?.confirm !== true) {
-        const found = needsConfirm(script, profile.production, settings.confirmDestructive !== false);
-        if (found.length) {
-          throw new StudioError("confirm_required", {
-            detail: found.map((d2) => `statement ${d2.statementIndex + 1}: ${d2.reason}`).join("; ")
-          });
-        }
-      }
-      let session = sessions.get(tabId);
-      if (session && (session.profileId !== profile.id || session.database !== profile.database)) {
-        if (session.running) throw new StudioError("busy");
-        if (session.tx !== "idle") {
-          throw new StudioError("busy", { detail: "Commit or roll back the open transaction before switching connection or database." });
-        }
-        const old = session;
-        sessions.delete(tabId);
-        void old.close();
-        session = void 0;
-      }
-      if (session?.running) throw new StudioError("busy");
-      if (!session) {
-        if (sessions.size >= MAX_SESSIONS) throw new StudioError("too_many_sessions");
-        const fresh = new QuerySession(deps.driver, profile, secretFor(profile, created), timeoutSec * 1e3, budget, live.hooks(`tab:${tabId}`));
-        session = fresh;
-        sessions.set(tabId, fresh);
-        countChanged();
-        try {
-          await secretFor(profile, created)();
-        } catch (error2) {
-          if (sessions.get(tabId) === fresh) sessions.delete(tabId);
-          await fresh.close();
-          countChanged();
-          throw error2;
-        }
-      }
-      const runId = `run-${++runCounter}`;
       const statements = splitStatements(script).length;
-      const active2 = session;
-      void active2.run(runId, script, baseOffset, rowLimit, input?.autocommit !== false, (event) => orca.panels.post("pg.query.event", event), tabId).catch((error2) => {
-        orca.panels.post("pg.query.event", { tabId, runId, kind: "error", error: toPublicError(mapError(error2)), at: null, statementIndex: 0, notices: [] });
-        orca.panels.post("pg.query.event", { tabId, runId, kind: "done", ms: 0, tx: active2.tx, cancelled: false });
-      });
-      return { runId, statements };
+      if (statements > 500) throw new StudioError("invalid_profile", { field: "sql", detail: "At most 500 statements can run at once; split the script into smaller batches." });
+      const baseOffset = Number.isInteger(input?.baseOffset) && (input?.baseOffset ?? -1) >= 0 ? input?.baseOffset : 0;
+      if (starting.has(tabId)) throw new StudioError("busy");
+      starting.add(tabId);
+      try {
+        const requestedId = typeof input?.profileId === "string" ? input.profileId : "";
+        const created = generation(requestedId);
+        const database = databaseName(input?.database);
+        const stored = await profiles.get(requestedId);
+        const profile = database ? { ...stored, database } : stored;
+        const settings = orca.grantedCapabilities.includes("settings:own") ? await orca.settings.get() : {};
+        const rowLimit = Math.max(1, numberSetting(settings, "rowLimit", 1e3, 1e6));
+        const timeoutSec = profile.production ? numberSetting(settings, "productionStatementTimeoutSec", 60, 86400) : numberSetting(settings, "statementTimeoutSec", 0, 86400);
+        if (profile.readOnly) {
+          const bypass = readOnlyBypass(script);
+          if (bypass) {
+            throw new StudioError("read_only_violation", { detail: `statement ${bypass.statementIndex + 1}: ${bypass.snippet}` });
+          }
+        }
+        if (input?.confirm !== true) {
+          const found = needsConfirm(script, profile.production, settings.confirmDestructive !== false);
+          if (found.length) {
+            throw new StudioError("confirm_required", {
+              detail: found.map((d2) => `statement ${d2.statementIndex + 1}: ${d2.reason}`).join("; ")
+            });
+          }
+        }
+        let session = sessions.get(tabId);
+        if (session && (session.profileId !== profile.id || session.database !== profile.database)) {
+          if (session.running) throw new StudioError("busy");
+          if (session.tx !== "idle") {
+            throw new StudioError("busy", { detail: "Commit or roll back the open transaction before switching connection or database." });
+          }
+          const old = session;
+          sessions.delete(tabId);
+          void old.close();
+          session = void 0;
+        }
+        if (session?.running) throw new StudioError("busy");
+        if (!session) {
+          if (sessions.size >= MAX_SESSIONS) throw new StudioError("too_many_sessions");
+          const fresh = new QuerySession(deps.driver, profile, secretFor(profile, created), timeoutSec * 1e3, budget, live.hooks(`tab:${tabId}`));
+          session = fresh;
+          sessions.set(tabId, fresh);
+          countChanged();
+          try {
+            await secretFor(profile, created)();
+          } catch (error2) {
+            if (sessions.get(tabId) === fresh) sessions.delete(tabId);
+            await fresh.close();
+            countChanged();
+            throw error2;
+          }
+        }
+        const runId = randomUUID3();
+        const active2 = session;
+        await history.begin({ tabId, runId, hash, profileId: profile.id, connection: profile.name, database: profile.database, started: Date.now(), autocommit: input?.autocommit !== false, tx: active2.tx }, script.replace(/\s+/g, " ").trim().slice(0, 100));
+        const documentText = typeof input?.documentText === "string" && input.documentText.length <= 2e6 ? input.documentText : null;
+        const emit = (event) => {
+          if (event.kind === "error" && event.at !== null && documentText !== null) {
+            const before = documentText.slice(0, event.at);
+            event = { ...event, line: before.split("\n").length, column: before.length - before.lastIndexOf("\n") };
+          }
+          history.event(event);
+          orca.panels.post("pg.query.event", event);
+        };
+        void active2.run(runId, script, baseOffset, rowLimit, input?.autocommit !== false, emit, tabId).catch((error2) => {
+          emit({ tabId, runId, kind: "error", error: toPublicError(mapError(error2)), at: null, statementIndex: 0, notices: [] });
+          emit({ tabId, runId, kind: "done", ms: 0, tx: active2.tx, cancelled: false });
+        });
+        return { runId, statements };
+      } finally {
+        starting.delete(tabId);
+      }
     })
   );
   orca.panels.handle(
@@ -21453,13 +21572,18 @@ LIMIT 100;
     (input) => settle(async () => {
       const action = input?.action === "commit" ? "commit" : input?.action === "rollback" ? "rollback" : null;
       if (!action) throw new StudioError("invalid_profile", { field: "action" });
-      return { tx: await sessionOf(input?.tabId).transaction(action) };
+      const tx = await sessionOf(input?.tabId).transaction(action);
+      history.transaction(tabIdOf(input?.tabId), tx);
+      return { tx };
     })
   );
   orca.panels.handle(
     "pg.query.close",
     (input) => settle(async () => {
-      await closeSession(tabIdOf(input?.tabId));
+      const id = tabIdOf(input?.tabId);
+      const session = sessions.get(id);
+      if (session?.running || session && session.tx !== "idle") throw new StudioError("busy", { detail: "Finish the query and commit or roll back before releasing results." });
+      await closeSession(id);
       return null;
     })
   );
@@ -21467,7 +21591,7 @@ LIMIT 100;
   const idleSweep = setInterval(() => {
     const now2 = Date.now();
     for (const [tabId, session] of sessions) {
-      if (!session.running && session.tx === "idle" && now2 - session.lastUsed > IDLE_TAB_MS) void closeSession(tabId);
+      if (!history.hasLive(tabId) && !session.running && session.tx === "idle" && now2 - session.lastUsed > IDLE_TAB_MS) void closeSession(tabId);
     }
   }, 60 * 1e3);
   idleSweep.unref?.();

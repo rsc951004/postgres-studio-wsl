@@ -17,6 +17,7 @@ import { defaultSchemaOf, describeSchema, toNamespace } from './completion.ts'
 import { Results } from './results.ts'
 import { confirmDangers } from './confirm.ts'
 import { needsConfirm, writesIn } from '../shared/danger.ts'
+import type { Snapshot } from '../worker/history.ts'
 
 const $ = (id: string): HTMLElement | null => document.getElementById(id)
 const picker = $('connection') as HTMLSelectElement | null
@@ -34,9 +35,12 @@ const commitButton = $('commit') as HTMLButtonElement | null
 const rollbackButton = $('rollback') as HTMLButtonElement | null
 const autocommitBox = $('autocommit') as HTMLInputElement | null
 const refreshButton = $('refresh-schema') as HTMLButtonElement | null
+const recentPicker = $('recent-executions') as HTMLSelectElement | null
+const attachButton = $('attach-execution') as HTMLButtonElement | null
+const releaseButton = $('release-execution') as HTMLButtonElement | null
 
 /** This editor tab's own session id; the worker keeps one database connection per tab. */
-const TAB_ID = crypto.randomUUID()
+let TAB_ID: string = crypto.randomUUID()
 
 function setText(node: HTMLElement | null, text: string): void {
   if (node) node.textContent = text
@@ -82,6 +86,7 @@ let databases: string[] = []
 /** The database queries run in: the header's choice, else the connection's own. */
 const database = (): string => boundDb ?? current?.database ?? ''
 let runId: string | null = null
+let attachedAvailable = false
 let tx: TxState = 'idle'
 let totalRows = 0
 
@@ -101,6 +106,7 @@ function updateTx(): void {
   const running = stopButton ? !stopButton.disabled : false
   if (commitButton) commitButton.disabled = running || tx !== 'active'
   if (rollbackButton) rollbackButton.disabled = running || tx === 'idle'
+  if (releaseButton) releaseButton.disabled = running || tx !== 'idle' || !runId || !attachedAvailable
   if (txEl) {
     txEl.textContent = tx === 'idle' ? '' : tx === 'active' ? 'Transaction open' : 'Transaction failed: roll back'
     txEl.className = `tx ${tx}`
@@ -157,12 +163,21 @@ async function main(): Promise<void> {
     setText(rowsEl, '')
     setText(timeEl, '')
     setRunning(true)
+    let hash: string
+    try { hash = await documentHash(state.doc.toString()) } catch {
+      setRunning(false)
+      results.message('Could not identify this document; nothing was executed.', 'error')
+      results.finish()
+      return true
+    }
     const started = await request(
       orca.plugin.request(
         'pg.query.run',
         {
           tabId: TAB_ID,
           profileId: target.id,
+          documentHash: hash,
+          documentText: state.doc.toString(),
           ...(database() !== target.database ? { database: database() } : {}),
           sql: text,
           baseOffset: base,
@@ -183,37 +198,89 @@ async function main(): Promise<void> {
       return true
     }
     runId = started.data.runId
+    attachedAvailable = true
     if (started.data.statements === 0) results.message('Nothing to run.', 'muted')
+    await refreshHistory(false)
     return true
   }
 
-  const onEvent = (event: RunEvent): void => {
-    if (event.tabId !== TAB_ID || event.runId !== runId) return
-    if (event.kind !== 'done') for (const notice of event.notices) results.message(notice, 'notice')
-    if (event.kind === 'statement') {
-      const r = event.result
-      const count = r.count === null ? '' : ` ${r.count}`
-      const more = r.truncated ? ` (showing the first ${r.rowCount}; raise the row limit in settings for more)` : ''
-      results.message(`✓ ${r.command}${count} · ${r.ms} ms${more}`, 'ok')
-      if (r.columns.length) totalRows += r.rowCount
-      results.add(r)
-    } else if (event.kind === 'error') {
-      const where = event.at === null ? `statement ${event.statementIndex + 1}` : lineCol(event.at)
-      results.error(event.error, where)
-      if (event.at !== null) {
-        const pos = Math.min(event.at, view.state.doc.length)
-        view.dispatch({ selection: EditorSelection.single(pos, Math.min(pos + 1, view.state.doc.length)), scrollIntoView: true })
-      }
-    } else {
-      tx = event.tx
-      setRunning(false)
-      results.finish()
-      setText(timeEl, `${event.ms} ms`)
-      setText(rowsEl, totalRows ? `${totalRows} row${totalRows === 1 ? '' : 's'}` : '')
-      setText(statusEl, event.cancelled ? 'Cancelled' : 'Done')
-      if (event.cancelled) results.message('Query cancelled.', 'error')
-      view.focus()
+  let snapshots: Snapshot[] = []
+  let startedAt: number | null = null
+  setInterval(() => { if (startedAt !== null) setText(timeEl, `${Math.max(0, Date.now() - startedAt)} ms`) }, 1000)
+  let refreshSeq = 0
+  async function documentHash(text: string): Promise<string> {
+    if (crypto.subtle) {
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+      return Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, '0')).join('')
     }
+    const result = await request(orca.plugin.request('pg.query.fingerprint', { text }))
+    if (!result.ok) throw new Error('Fingerprint unavailable')
+    return result.data
+  }
+  function applySnapshot(snapshot: Snapshot): void {
+    TAB_ID = snapshot.available ? snapshot.tabId : crypto.randomUUID()
+    attachedAvailable = snapshot.available
+    runId = snapshot.runId
+    if (recentPicker) recentPicker.value = snapshot.runId
+    results.reset()
+    totalRows = 0
+    tx = snapshot.tx
+    if (autocommitBox) autocommitBox.checked = snapshot.autocommit
+    for (const event of snapshot.events) {
+      if (event.kind !== 'done') for (const notice of event.notices) results.message(notice, 'notice')
+      if (event.kind === 'statement') {
+        const r = event.result
+        results.message(`✓ ${r.command}${r.count === null ? '' : ` ${r.count}`} · ${r.ms} ms${r.truncated ? ' (truncated)' : ''}`, 'ok')
+        if (r.columns.length) totalRows += r.rowCount
+        results.add(r)
+      } else if (event.kind === 'error') {
+        results.error(event.error, event.line !== undefined && event.column !== undefined ? `line ${event.line}, column ${event.column}` : event.at === null ? `statement ${event.statementIndex + 1}` : lineCol(event.at))
+      }
+    }
+    if (!snapshot.available) {
+      for (const item of snapshot.commands) results.message(`✓ ${item.command}${item.count === null ? '' : ` ${item.count}`}`, 'ok')
+      if (snapshot.omitted) results.message(`${snapshot.omitted} additional statements are not retained in the compact history.`, 'muted')
+      results.message(snapshot.status === 'unknown' ? 'The worker restarted during this execution; outcome unknown. Do not rerun without checking the database.' : 'Result rows and transaction state are no longer available after the worker stopped.', 'muted')
+    }
+    const running = snapshot.available && snapshot.status === 'running'
+    startedAt = running ? snapshot.started : null
+    setRunning(running)
+    if (!running) results.finish()
+    const elapsed = running ? Date.now() - snapshot.started : snapshot.elapsed
+    setText(timeEl, `${Math.max(0, elapsed)} ms`)
+    setText(rowsEl, totalRows ? `${totalRows} rows` : '')
+    const label = snapshot.status === 'unknown' ? 'Outcome unknown' : snapshot.status === 'failed' ? 'Failed' : snapshot.status === 'cancelled' ? 'Cancelled' : running ? 'Running…' : 'Done'
+    setText(statusEl, `${label} · ${snapshot.connection} / ${snapshot.database}`)
+    if (!snapshot.available) { tx = 'idle'; updateTx() }
+  }
+  async function refreshHistory(auto: boolean): Promise<void> {
+    const seq = ++refreshSeq
+    let list: Snapshot[]
+    try { list = await orca.plugin.request('pg.query.history') } catch { return }
+    if (seq !== refreshSeq) return
+    snapshots = list
+    if (recentPicker) {
+      const selected = recentPicker.value
+      recentPicker.replaceChildren(new Option('Choose an execution…', ''), ...list.map((item) => new Option(
+        `${new Date(item.started).toLocaleString()} · ${item.connection} / ${item.database} · ${item.snippet || '(SQL unavailable)'} · ${item.status}`, item.runId)))
+      if (list.some((item) => item.runId === selected)) recentPicker.value = selected
+    }
+    if (auto && current) {
+      let hash: string
+      try { hash = await documentHash(view.state.doc.toString()) } catch { setText(statusEl, 'Choose a recent execution to attach.'); return }
+      if (seq !== refreshSeq) return
+      const matches = list.filter((item) => item.hash === hash && item.profileId === current?.id && item.database === database())
+      if (matches.length === 1) { applySnapshot(matches[0]!); return }
+      if (list.length) setText(statusEl, 'Choose a recent execution to attach; no unique match.')
+    } else if (!auto && runId) {
+      const found = list.find((item) => item.tabId === TAB_ID && item.runId === runId)
+      if (found) applySnapshot(found)
+      else if (startedAt !== null) { startedAt = null; setRunning(false); results.message('Execution state is unavailable; outcome unknown. Check the database before retrying.', 'error'); setText(statusEl, 'Outcome unknown') }
+    }
+  }
+  const onEvent = (event: RunEvent): void => {
+    if (event.tabId === TAB_ID && event.runId === runId) void refreshHistory(false)
+    else if (!runId) void refreshHistory(true)
   }
 
   const view = new EditorView({
@@ -265,19 +332,19 @@ async function main(): Promise<void> {
     const target = current
     const db = database()
     schemaFor = key
-    setText(statusEl, 'Loading schema for autocomplete…')
+    if (!runId) setText(statusEl, 'Loading schema for autocomplete…')
     const result = await request(
       orca.plugin.request('pg.editor.schema', { id: target.id, database: db }, { timeoutMs: 60_000 })
     )
     if (current?.id !== target.id || database() !== db) return
     if (!result.ok) {
       schemaFor = null
-      setText(statusEl, 'Autocomplete: keywords only (connect in the PostgreSQL panel for table names)')
+      if (!runId) setText(statusEl, 'Autocomplete: keywords only (connect in the PostgreSQL panel for table names)')
       view.dispatch({ effects: language.reconfigure(sqlLanguage()) })
       return
     }
     view.dispatch({ effects: language.reconfigure(sqlLanguage(result.data)) })
-    setText(statusEl, describeSchema(result.data))
+    if (!runId) setText(statusEl, describeSchema(result.data))
   }
 
   const renderPicker = (): void => {
@@ -339,17 +406,17 @@ async function main(): Promise<void> {
       // Same connection: only the database line may have changed.
       if (db !== boundDb) {
         boundDb = db
-        tx = 'idle'
+        if (!runId) tx = 'idle'
         updateTx()
         renderDatabases()
-        await loadSchema()
+        void loadSchema()
       }
       return
     }
     boundDb = db
     current = next
     void loadDatabases()
-    tx = 'idle'
+    if (!runId) tx = 'idle'
     // Production connections start with auto-commit off, so changes need an explicit Commit.
     if (autocommitBox) autocommitBox.checked = !next?.production
     updateTx()
@@ -357,7 +424,7 @@ async function main(): Promise<void> {
     renderBadges()
     if (wanted && !next) setText(statusEl, `No connection named “${wanted}”`)
     else if (!next) setText(statusEl, 'No connection: choose one in the toolbar')
-    await loadSchema()
+    void loadSchema()
   }
 
   const loadProfiles = async (): Promise<void> => {
@@ -418,11 +485,22 @@ async function main(): Promise<void> {
     if (reason === 'profiles') void loadProfiles()
   })
   orca.plugin.on('pg.query.event', onEvent)
-  // Closing the tab closes its database session (and rolls back anything uncommitted).
-  window.addEventListener('pagehide', () => void request(orca.plugin.request('pg.query.close', { tabId: TAB_ID })))
+  releaseButton?.addEventListener('click', () => {
+    void request(orca.plugin.request('pg.query.close', { tabId: TAB_ID })).then((result) => {
+      if (result.ok) void refreshHistory(false)
+      else results.error(result.error, '')
+    })
+  })
+  $('refresh-executions')?.addEventListener('click', () => void refreshHistory(false))
+  setInterval(() => { if (startedAt !== null) void refreshHistory(false) }, 5000)
+  attachButton?.addEventListener('click', () => {
+    const selected = snapshots.find((item) => item.runId === recentPicker?.value)
+    if (selected) applySnapshot(selected)
+  })
 
   updateTx()
   await loadProfiles()
+  await refreshHistory(true)
   view.focus()
 }
 

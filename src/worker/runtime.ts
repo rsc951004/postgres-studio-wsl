@@ -23,6 +23,8 @@ import { splitStatements } from '../shared/splitter.ts'
 import { needsConfirm, readOnlyBypass } from '../shared/danger.ts'
 import { qualified, selectTop } from '../shared/sql.ts'
 import { createQueryFile, queryFileText } from './files.ts'
+import { createHash, randomUUID } from 'node:crypto'
+import { ExecutionHistory } from './history.ts'
 import { createWslHosts, focusedCandidate, type WslHosts, type WslWorkspace } from './hosts.ts'
 
 export type RuntimeDeps = {
@@ -102,6 +104,7 @@ export function createRuntime(orca: OrcaWorkerApi, deps: RuntimeDeps = {}): Runt
     get: (key) => orca.storage.get(key),
     set: (key, value) => orca.storage.set(key, value as never)
   })
+  const history = new ExecutionHistory({ get: (key) => orca.storage.get(key), set: (key, value) => orca.storage.set(key, value as never) })
   const state = { connected: 0, browser: 0, tabs: 0 }
   /** Query Tool sessions, one per editor tab. */
   const sessions = new Map<string, QuerySession>()
@@ -121,6 +124,7 @@ export function createRuntime(orca: OrcaWorkerApi, deps: RuntimeDeps = {}): Runt
     const session = sessions.get(tabId)
     if (!session) return
     sessions.delete(tabId)
+    history.release(tabId)
     await session.close()
     live.forget(`tab:${tabId}`)
     countChanged()
@@ -443,15 +447,27 @@ export function createRuntime(orca: OrcaWorkerApi, deps: RuntimeDeps = {}): Runt
     const value = Number(settings[key])
     return Number.isInteger(value) && value >= 0 && value <= max ? value : fallback
   }
-  let runCounter = 0
+  const starting = new Set<string>()
+  orca.panels.handle('pg.query.fingerprint', (input) => settle(async () => {
+    if (typeof input?.text !== 'string' || input.text.length > 2_000_000) throw new StudioError('invalid_profile', { field: 'document', detail: 'Document is too large to identify.' })
+    return createHash('sha256').update(input.text, 'utf8').digest('hex')
+  }))
+  orca.panels.handle('pg.query.history', () => history.list())
 
   orca.panels.handle('pg.query.run', (input) =>
     settle(async () => {
       if (!deps.driver) throw new StudioError('internal')
       const tabId = tabIdOf(input?.tabId)
       const script = typeof input?.sql === 'string' ? input.sql : ''
+      const hash = input?.documentHash ?? randomUUID().replace(/-/g, '').repeat(2)
+      if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new StudioError('invalid_profile', { field: 'documentHash' })
       if (script.length > MAX_SCRIPT) throw new StudioError('invalid_profile', { field: 'sql', detail: 'Scripts over 60 KB cannot be run from the editor yet.' })
+      const statements = splitStatements(script).length
+      if (statements > 500) throw new StudioError('invalid_profile', { field: 'sql', detail: 'At most 500 statements can run at once; split the script into smaller batches.' })
       const baseOffset = Number.isInteger(input?.baseOffset) && (input?.baseOffset ?? -1) >= 0 ? (input?.baseOffset as number) : 0
+      if (starting.has(tabId)) throw new StudioError('busy')
+      starting.add(tabId)
+      try {
       const requestedId = typeof input?.profileId === 'string' ? input.profileId : ''
       const created = generation(requestedId) // before any await, so a racing save is always noticed
       const database = databaseName(input?.database)
@@ -514,16 +530,26 @@ export function createRuntime(orca: OrcaWorkerApi, deps: RuntimeDeps = {}): Runt
           throw error
         }
       }
-      const runId = `run-${++runCounter}`
-      const statements = splitStatements(script).length
+      const runId = randomUUID()
       const active = session
+      await history.begin({ tabId, runId, hash, profileId: profile.id, connection: profile.name, database: profile.database, started: Date.now(), autocommit: input?.autocommit !== false, tx: active.tx }, script.replace(/\s+/g, ' ').trim().slice(0, 100))
+      const documentText = typeof input?.documentText === 'string' && input.documentText.length <= 2_000_000 ? input.documentText : null
+      const emit = (event: import('../shared/protocol.ts').RunEvent): void => {
+        if (event.kind === 'error' && event.at !== null && documentText !== null) {
+          const before = documentText.slice(0, event.at)
+          event = { ...event, line: before.split('\n').length, column: before.length - before.lastIndexOf('\n') }
+        }
+        history.event(event)
+        orca.panels.post('pg.query.event', event)
+      }
       void active
-        .run(runId, script, baseOffset, rowLimit, input?.autocommit !== false, (event) => orca.panels.post('pg.query.event', event), tabId)
+        .run(runId, script, baseOffset, rowLimit, input?.autocommit !== false, emit, tabId)
         .catch((error: unknown) => {
-          orca.panels.post('pg.query.event', { tabId, runId, kind: 'error', error: toPublicError(mapError(error)), at: null, statementIndex: 0, notices: [] })
-          orca.panels.post('pg.query.event', { tabId, runId, kind: 'done', ms: 0, tx: active.tx, cancelled: false })
+          emit({ tabId, runId, kind: 'error', error: toPublicError(mapError(error)), at: null, statementIndex: 0, notices: [] })
+          emit({ tabId, runId, kind: 'done', ms: 0, tx: active.tx, cancelled: false })
         })
       return { runId, statements }
+      } finally { starting.delete(tabId) }
     })
   )
 
@@ -544,24 +570,29 @@ export function createRuntime(orca: OrcaWorkerApi, deps: RuntimeDeps = {}): Runt
     settle(async () => {
       const action = input?.action === 'commit' ? 'commit' : input?.action === 'rollback' ? 'rollback' : null
       if (!action) throw new StudioError('invalid_profile', { field: 'action' })
-      return { tx: await sessionOf(input?.tabId).transaction(action) }
+      const tx = await sessionOf(input?.tabId).transaction(action)
+      history.transaction(tabIdOf(input?.tabId), tx)
+      return { tx }
     })
   )
 
   orca.panels.handle('pg.query.close', (input) =>
     settle(async () => {
-      await closeSession(tabIdOf(input?.tabId))
+      const id = tabIdOf(input?.tabId)
+      const session = sessions.get(id)
+      if (session?.running || (session && session.tx !== 'idle')) throw new StudioError('busy', { detail: 'Finish the query and commit or roll back before releasing results.' })
+      await closeSession(id)
       return null
     })
   )
 
-  // A Query Tool tab left unused for 30 minutes gives its session back. A running query or an open
-  // transaction is never dropped; the tab's next run simply reconnects.
+  // An orphaned session without retained results is released after 30 minutes. Retained results
+  // stay available until the person releases them or the worker stops.
   const IDLE_TAB_MS = 30 * 60 * 1000
   const idleSweep = setInterval(() => {
     const now = Date.now()
     for (const [tabId, session] of sessions) {
-      if (!session.running && session.tx === 'idle' && now - session.lastUsed > IDLE_TAB_MS) void closeSession(tabId)
+      if (!history.hasLive(tabId) && !session.running && session.tx === 'idle' && now - session.lastUsed > IDLE_TAB_MS) void closeSession(tabId)
     }
   }, 60 * 1000)
   idleSweep.unref?.()

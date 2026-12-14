@@ -22,6 +22,10 @@
       <button id="rollback" type="button" title="Roll back the open transaction" disabled>Rollback</button>
       <span id="tx" class="tx idle"></span>
       <span class="spacer"></span>
+      <label title="In-memory execution labels can contain SQL text; persisted history excludes SQL and result rows.">Recent executions (SQL preview) <select id="recent-executions" class="picker" aria-label="Recent executions"><option value="">Choose an execution…</option></select></label>
+      <button id="attach-execution" type="button">Attach</button>
+      <button id="refresh-executions" type="button">Refresh executions</button>
+      <button id="release-execution" type="button" disabled>Clear results &amp; release</button>
       <button id="refresh-schema" type="button" title="Reload tables and columns for autocomplete">⟳ Schema</button>
     </header>
     <section id="editor" aria-label="SQL editor"></section>

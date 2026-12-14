@@ -380,3 +380,29 @@ test('WSL Query Tool and View Data create files and open them on the selected WS
     assert.deepEqual(host.callsOf('editor.open'), [])
   } finally { await worker.deactivate(); rmSync(root, { recursive: true, force: true }) }
 })
+
+test('imported connection uses ordinary secure save and never overwrites a duplicate', async () => {
+  const { parseImport } = await import('../src/panel/views/import.ts')
+  const raw = JSON.stringify({ version: 1, connections: [{ name: 'Imported', host: 'localhost', port: 5432, database: 'example', user: 'example', password: PASSWORD }] })
+  const { worker, host } = await mount()
+  try {
+    const entry = parseImport(raw, true)[0]!
+    const saved = await worker.request('pg.profiles.save', { profile: entry.profile, password: entry.password! })
+    assert.ok(saved.ok)
+    if (!saved.ok) return
+    assert.equal(secretsOf(host)[`pw:${saved.data.id}`], PASSWORD)
+    assert.ok(!JSON.stringify(host.data().storage).includes(PASSWORD))
+    const duplicate = await worker.request('pg.profiles.save', { profile: { ...entry.profile, name: 'IMPORTED' }, password: entry.password! })
+    assert.ok(!duplicate.ok)
+    if (!duplicate.ok) assert.equal(duplicate.error.code, 'duplicate_name')
+    assert.equal((await worker.request('pg.profiles.list')).length, 1)
+  } finally { await worker.deactivate() }
+  const limited = await mount('unavailable')
+  try {
+    const entry = parseImport(raw, false)[0]!
+    const saved = await limited.worker.request('pg.profiles.save', { profile: entry.profile })
+    assert.ok(saved.ok)
+    assert.ok(!JSON.stringify(limited.host.data().storage).includes(PASSWORD))
+    assert.ok(!JSON.stringify(secretsOf(limited.host)).includes(PASSWORD))
+  } finally { await limited.worker.deactivate() }
+})

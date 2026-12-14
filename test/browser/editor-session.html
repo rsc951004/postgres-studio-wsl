@@ -1,0 +1,42 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body><pre id="result">RUNNING</pre><script>
+let docText='-- connection: Test\n-- database: demo\n\ninsert into t values (1); insert into t values (2);';
+let runCalls=0, cancelled=false, snapshot=null, extra=null, handlers=[];
+const profile={id:'test-profile',name:'Test',database:'demo',host:'localhost',user:'test',port:5432,auth:{kind:'password',remember:false},tls:{mode:'verify-full'},readOnly:false,production:false,color:'none',hasPassword:false};
+const events=[];
+window.bridge={document:{session:async()=>({value:docText,readOnly:false,change(){},onReplace(){}})},settings:{get:async()=>({})},plugin:{
+ on(name,fn){if(name==='pg.query.event') handlers.push(fn)},
+ async request(name,input){
+  if(name==='pg.profiles.list') return [profile];
+  if(name==='pg.browser.children') return {ok:true,data:{nodes:[]}};
+  if(name==='pg.editor.schema') return {ok:false,error:{code:'internal',message:'offline'}};
+  if(name==='pg.query.history') return snapshot?[structuredClone(snapshot), ...(extra?[structuredClone(extra)]:[])]:[];
+  if(name==='pg.query.run') { runCalls++; snapshot={tabId:input.tabId,runId:'run-1',hash:input.documentHash,profileId:profile.id,connection:'Test',database:'demo',started:Date.now(),status:'running',commands:[],events:[],tx:'idle',autocommit:true,elapsed:0,snippet:'insert into t values (1)',available:true}; return {ok:true,data:{runId:'run-1',statements:2}} }
+  if(name==='pg.query.cancel'){cancelled=true;return {ok:true,data:null}}
+  if(name==='pg.query.page') return {ok:true,data:{offset:0,rows:[['demo-row']],clipped:false}};
+  throw Error('unexpected '+name);
+ }
+}};
+const tick=()=>new Promise(r=>setTimeout(r,60));
+let html;
+async function mount(){let f=document.createElement('iframe'); f.srcdoc=html; document.body.append(f);await tick();await tick();return f}
+(async()=>{try{
+ html=__EDITOR_FIXTURE__;html=html.replace('<head>','<head><base href="/ui/">').replace('<script type="module" src="../dist/editor.js"><'+'/script>','<script>window.orca=parent.bridge<\/script><script type="module" src="/dist/editor.js"><\/script>');
+ let frame=await mount();frame.contentDocument.getElementById('run').click();await tick();
+ const started=runCalls===1;frame.remove();frame=await mount();
+ const doc=frame.contentDocument;const reattached=doc.getElementById('status').textContent.startsWith('Running…')&&!doc.getElementById('stop').disabled;
+ doc.getElementById('stop').click();await tick();
+ for(let i=0;i<2;i++){const result={index:i,command:'INSERT',count:1,columns:[],rowCount:0,truncated:false,ms:4};snapshot.events.push({tabId:snapshot.tabId,runId:'run-1',kind:'statement',result,notices:[]});snapshot.commands.push({command:'INSERT',count:1});handlers.at(-1)(snapshot.events.at(-1));await tick()}
+ const selected={index:2,command:'SELECT',count:1,columns:[{name:'value',type:'text'}],rowCount:1,truncated:false,ms:2};snapshot.events.push({tabId:snapshot.tabId,runId:'run-1',kind:'statement',result:selected,notices:[]});handlers.at(-1)(snapshot.events.at(-1));await tick();
+ snapshot.status='finished';snapshot.elapsed=42;snapshot.events.push({tabId:snapshot.tabId,runId:'run-1',kind:'done',ms:42,tx:'idle',cancelled:false});handlers.at(-1)(snapshot.events.at(-1));await tick();
+ const outcomes=doc.getElementById('messages').textContent.match(/INSERT/g)?.length===2;
+ frame.remove();frame=await mount();const restored=frame.contentDocument.getElementById('messages').textContent.match(/INSERT/g)?.length===2; await tick(); const grid=frame.contentDocument.getElementById('grid').textContent.includes('demo-row');
+ extra=structuredClone(snapshot); extra.runId='run-2'; extra.tabId='another-session';
+ frame.remove();frame=await mount();let d=frame.contentDocument;
+ const ambiguous = d.getElementById('status').textContent.includes('no unique match') && !d.getElementById('messages').textContent.includes('INSERT');
+ d.getElementById('recent-executions').value='run-1';d.getElementById('attach-execution').click();await tick();
+ const manual = d.getElementById('messages').textContent.match(/INSERT/g)?.length===2;
+ extra=null;docText+=' -- edited';frame.remove();frame=await mount();d=frame.contentDocument;
+ const edited = d.getElementById('status').textContent.includes('no unique match') && !d.getElementById('messages').textContent.includes('INSERT');
+ document.getElementById('result').textContent=JSON.stringify({started,reattached,cancelled,outcomes,restored,grid,ambiguous,manual,edited,noRerun:runCalls===1});
+}catch(e){document.getElementById('result').textContent='ERROR '+e.stack}})();
+</script></body></html>

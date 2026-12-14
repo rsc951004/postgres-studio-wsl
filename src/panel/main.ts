@@ -6,10 +6,11 @@ import { el } from './dom.ts'
 import { profileForm, type FormContext, type FormState } from './views/form.ts'
 import { connectionList, signInListeners } from './views/list.ts'
 import { objectBrowser } from './views/tree.ts'
+import { importView } from './views/import.ts'
 
 const root = document.getElementById('app')
 const REQUEST_TIMEOUT = 60_000
-type View = 'browser' | 'connections' | 'form'
+type View = 'browser' | 'connections' | 'form' | 'import'
 let view: View = 'browser'
 // Ignore completed requests for a view the user has already left or refreshed.
 let revision = 0
@@ -123,6 +124,7 @@ async function renderList(): Promise<void> {
     tabs('connections'),
     connectionList(data.profiles, {
       add: () => renderForm(null, data.ctx),
+      import: () => renderImport(data.ctx),
       edit: (profile) => renderForm(profile, data.ctx),
       remove: (id) => safely(orca.plugin.request('pg.profiles.delete', { id })),
       test: (id, password) =>
@@ -133,6 +135,15 @@ async function renderList(): Promise<void> {
     }),
     footer
   )
+}
+
+function renderImport(ctx: FormContext): void {
+  view = 'import'
+  ++revision
+  show(importView(ctx.keyringOk, {
+    save: (profile, password) => safely(orca.plugin.request('pg.profiles.save', password === undefined ? { profile } : { profile, password })),
+    done: () => void renderList()
+  }))
 }
 
 function renderForm(existing: ProfileView | null, ctx: FormContext, restored?: FormState): void {

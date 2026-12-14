@@ -31,7 +31,7 @@ Unsaved connection forms are saved in the plugin’s local storage so they can b
 1. Install it from GitHub (in Windows PowerShell):
 
    ```powershell
-   & "$env:LOCALAPPDATA\Programs\orca\resources\bin\orca.exe" plugin install rsc951004/postgres-studio-wsl@v0.2.1
+   & "$env:LOCALAPPDATA\Programs\orca\resources\bin\orca.exe" plugin install rsc951004/postgres-studio-wsl@v0.3.0
    ```
 
    Orca lists the requested access; approve it to enable the plugin. Needs Orca 1.4.276 or later.
@@ -52,6 +52,32 @@ select * from orders limit 100;
 
 Only **names** are stored in a query file, never a host, user or password, so query files are safe
 to share. The pickers in the toolbar keep these lines up to date.
+
+### Import connections
+
+In **Connections**, choose **Import**. Select a JSON file or paste JSON, then choose **Review** before importing. **Use template** fills the editor with an example; [connections.example.json](examples/connections.example.json) is also available. The file format is versioned:
+
+```json
+{
+  "version": 1,
+  "connections": [{
+    "name": "Example local", "host": "localhost", "port": 5432,
+    "database": "example", "user": "example", "password": "replace-me",
+    "tls": { "mode": "verify-full" }, "readOnly": false,
+    "production": false, "color": "none"
+  }]
+}
+```
+
+`name`, `host`, `port`, `database` and `user` are required. `password` is optional (1–1024 characters, no NUL). `tls`, `readOnly`, `production` and `color` are optional and default to `verify-full`, `false`, `false` and `none`. TLS modes are `verify-full`, `verify-ca` and `disable`; `tls.caPem` may contain a PEM CA certificate with TLS enabled. Colors are `none`, `blue`, `green`, `orange`, `red` and `purple`. Imports create password-authentication profiles; Entra profiles should be created in the form. Up to 200 entries and 1 MiB are accepted. Existing names, matched case-insensitively, are skipped; invalid entries report an error without stopping the rest.
+
+**The import file contains plaintext passwords.** Keep it private and delete it when finished. Passwords are passed only to the normal OS-keyring save path, never to profile storage; if the OS keyring is unavailable, the profile is imported without the password and the result says so. Names and other non-password fields are stored with the profile. Do not commit import files; use the ignored name `connections.local.json`.
+
+### Query Tool execution recovery
+
+Closing or recreating the editor frame does not stop a running query. When the document text, connection and database uniquely match a recent execution, the editor reattaches without executing SQL; otherwise use **Recent executions** and **Attach** to select one explicitly. The list may show the beginning of SQL in memory. Check the displayed connection and database before attaching.
+
+The worker retains rows and messages in memory while it runs; results remain until a new run in the same session, you choose **Clear results & release**, or the worker stops; a worker restart discards result rows and database sessions. Finish any running query and commit or roll back before releasing a session. A compact log of the last 50 executions is stored without SQL, passwords or result rows; it keeps up to 200 command tags and counts per execution. A run interrupted by a worker restart is marked **outcome unknown**: check the database before deciding whether to retry. Scripts are limited to 500 statements per run. Existing 20-session and result memory limits still apply.
 
 ### Microsoft Entra ID
 

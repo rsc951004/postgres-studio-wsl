@@ -5,6 +5,7 @@ import { button, el, input } from '../dom.ts'
 import { describeError, describeTest, target } from '../format.ts'
 
 export type ListActions = {
+  import(): void
   add(): void
   edit(profile: ProfileView): void
   remove(id: string): Promise<Result<null>>
@@ -144,7 +145,7 @@ export function connectionList(profiles: ProfileView[], actions: ListActions): H
   return el('section', { className: 'list' }, [
     el('div', { className: 'list-head' }, [
       el('h2', { text: 'Connections' }),
-      button('+ Add', () => actions.add(), 'btn small primary')
+      el('div', { className: 'actions' }, [button('Import', () => actions.import(), 'btn small'), button('+ Add', () => actions.add(), 'btn small primary')])
     ]),
     profiles.length
       ? el('ul', { className: 'cards' }, profiles.map((p) => card(p, actions)))

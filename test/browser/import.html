@@ -1,0 +1,32 @@
+<!doctype html><html><head><link rel="stylesheet" href="/ui/panel.css"></head><body><main id="app"></main><pre id="result">RUNNING</pre><script>
+const storage = new Map(), profiles = [], sent = []; let keyring = true;
+window.orca = { storage: { get: async k => storage.get(k) ?? null, set: async (k,v) => { storage.set(k,v) }, delete: async k => { storage.delete(k) } }, plugin: {
+ on() {}, request: async (name, input) => {
+  if (name === 'pg.state') return {version:'test', connected:0, browser:0, tabs:0, keyring:keyring?'os-keyring':'unavailable'};
+  if (name === 'pg.profiles.list') return profiles;
+  if (name === 'pg.browser.connected') return [];
+  if (name === 'pg.auth.info') return {browserConfigured:false};
+  if (name === 'pg.profiles.save') { sent.push(structuredClone(input)); if (profiles.some(p=>p.name.toLowerCase()===input.profile.name.toLowerCase())) return {ok:false,error:{code:'duplicate_name',message:'duplicate'}}; profiles.push({...input.profile,id:'id',hasPassword:!!input.password}); return {ok:true,data:profiles.at(-1)} }
+  throw Error('Unexpected request');
+ }
+} };
+const tick = () => new Promise(r=>setTimeout(r,30));
+const click = label => [...document.querySelectorAll('button')].find(b=>b.textContent===label).click();
+(async()=>{ try {
+ await import('/dist/panel.js'); await tick(); click('Connections'); await tick(); click('Import');
+ click('Use template'); const area=document.querySelector('textarea'); const template = JSON.parse(area.value).version===1;
+ area.value=JSON.stringify({version:1,connections:[{name:'One',host:'localhost',port:5432,database:'demo',user:'demo',password:'secret-test'},{name:'ONE',host:'localhost',port:5432,database:'demo',user:'demo',password:'secret-two'}]});
+ area.dispatchEvent(new Event('input')); click('Review');
+ const review = document.querySelector('h3')?.textContent === 'Review before importing' && sent.length===0 && !document.querySelector('ol').textContent.includes('secret-test');
+ click('Import connections'); await tick(); await tick();
+ const outcome = document.querySelector('ol')?.textContent.includes('Imported.') && document.querySelector('ol')?.textContent.includes('Skipped: name already exists.');
+ const secretOnlyOnSave = sent[0].password==='secret-test' && !JSON.stringify(sent[0].profile).includes('secret-test') && !JSON.stringify([...storage]).includes('secret-test') && area.value==='';
+ keyring=false; click('Done'); await tick(); click('Import');
+ const picker=document.querySelector('input[type=file]'); const dt=new DataTransfer();
+ File.prototype.text = async () => JSON.stringify({version:1,connections:[{name:'Two',host:'localhost',port:5432,database:'demo',user:'demo',password:'other-secret'}]});
+ dt.items.add(new File([JSON.stringify({version:1,connections:[{name:'Two',host:'localhost',port:5432,database:'demo',user:'demo',password:'other-secret'}]})], 'example.json',{type:'application/json'})); picker.files=dt.files; picker.dispatchEvent(new Event('change')); await tick(); await tick();
+ const filePreview = document.querySelector('ol')?.textContent.includes('password will be omitted'); click('Import connections'); await tick(); await tick();
+ const noKeyring = sent[2]?.password===undefined && sent[2]?.profile.auth.remember===false && document.querySelector('ol')?.textContent.includes('Imported without password');
+ document.getElementById('result').textContent=JSON.stringify({template,review,outcome,secretOnlyOnSave,filePreview,noKeyring});
+ }catch(e){document.getElementById('result').textContent='ERROR '+e.stack} })();
+</script></body></html>

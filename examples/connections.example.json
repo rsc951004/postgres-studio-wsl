@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "connections": [
+    {
+      "name": "Example local",
+      "host": "localhost",
+      "port": 5432,
+      "database": "example",
+      "user": "example",
+      "password": "replace-me",
+      "tls": { "mode": "verify-full" },
+      "readOnly": false,
+      "production": false,
+      "color": "none"
+    }
+  ]
+}

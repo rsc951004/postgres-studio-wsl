@@ -137,6 +137,7 @@ export type StatementResult = {
 }
 
 export type RunEvent =
+  | { tabId: string; runId: string; kind: 'tx'; tx: TxState; notices: string[] }
   | { tabId: string; runId: string; kind: 'statement'; result: StatementResult; notices: string[] }
   | {
       tabId: string
@@ -145,6 +146,8 @@ export type RunEvent =
       error: PublicError
       /** Offset of the error in the editor document, when PostgreSQL reported a position. */
       at: number | null
+      line?: number
+      column?: number
       statementIndex: number
       notices: string[]
     }
@@ -153,6 +156,8 @@ export type RunEvent =
 export type RunInput = {
   tabId: string
   profileId: string
+  documentHash?: string
+  documentText?: string
   /** Database to run in; the connection's own database when absent. */
   database?: string
   sql: string
@@ -194,6 +199,8 @@ declare module 'orca' {
     /** Creates a query file for a tree node in the focused workspace and opens it in the Query Tool. */
     'pg.editor.open': { input: { id: string; ref: NodeRef; mode: 'query' | 'data' }; output: Result<{ path: string }> }
     /** Starts running SQL in a Query Tool tab's own session; progress arrives as `pg.query.event`. */
+    'pg.query.fingerprint': { input: { text: string }; output: Result<string> }
+    'pg.query.history': { output: import('../worker/history.ts').Snapshot[] }
     'pg.query.run': { input: RunInput; output: Result<{ runId: string; statements: number }> }
     /** Cancels the running statement of a tab. */
     'pg.query.cancel': { input: { tabId: string }; output: Result<null> }
