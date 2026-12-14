@@ -53,9 +53,9 @@ for (const path of frames) {
 
 // 3. Node modules the worker may use, and where
 const NODE_ALLOWED = {
-  'node:child_process': ['src/worker/auth/azcli.ts'],
+  'node:child_process': ['src/worker/auth/azcli.ts', 'src/worker/hosts.ts'],
   'node:http': ['src/worker/auth/msal.ts'],
-  'node:fs': ['src/worker/files.ts'],
+  'node:fs': ['src/worker/files.ts', 'src/worker/hosts.ts'],
   'node:fs/promises': ['src/worker/files.ts']
 }
 for (const path of src) {

@@ -63,7 +63,7 @@ grant select on all tables in schema public to reporting;
   create query files (`src/worker/files.ts`). `scripts/audit.mjs` enforces where each is allowed.
 - **Workspace permissions are broad.** To open a query tab, Orca's `workspace:write` permission is
   needed. It also covers renaming workspaces, focusing terminals and running Orca's built-in commands.
-  PostgreSQL Studio calls only `workspace.readContext`, `workspace.list` and `editor.open`.
+  PostgreSQL Studio WSL calls `workspace.readContext`, `workspace.list` and `editor.open`. On Windows it also runs the Orca CLI shipped with the app to list WSL environments and worktrees and open generated query files in the matching WSL worktree. These calls pass names and paths, never database credentials or SQL.
 - **Query files are plain files.** They contain the SQL you write. They are git-ignored inside
   `.pgstudio/`, but a repository that already commits its own `.pgstudio/.gitignore` keeps that file
   as it is. Copies you save elsewhere are yours to manage.

@@ -1,4 +1,6 @@
-# PostgreSQL Studio
+# PostgreSQL Studio WSL
+
+An independent project based on [PostgreSQL Studio by atherrehan](https://github.com/atherrehan/orca-postgres), version 0.1.3. It adds support for projects on Orca’s Ubuntu (WSL) host while retaining support for Windows projects.
 
 ![PostgreSQL Studio](assets/cover.png)
 
@@ -24,14 +26,14 @@ and other Entra-protected servers).
 
 ## Getting started
 
-1. Install PostgreSQL Studio from Orca's plugin catalog, or from a terminal:
+1. Install it from GitHub (in Windows PowerShell):
 
-   ```bash
-   orca plugin install atherrehan/orca-postgres@v0.1.3
+   ```powershell
+   & "$env:LOCALAPPDATA\Programs\orca\resources\bin\orca.exe" plugin install rsc951004/postgres-studio-wsl@v0.2.0
    ```
 
-   Orca lists the access the plugin asks for; approve it to enable the plugin. Needs Orca 1.4.276 or
-   later.
+   Orca lists the requested access; approve it to enable the plugin. Needs Orca 1.4.276 or later.
+   Disable the original PostgreSQL Studio first: both register the Query Tool for `.pgsql` and `.sql`.
 2. Open the **PostgreSQL** panel (database icon) → **Connections** → **Add connection**.
 3. Fill in host, port, database and user, pick a sign-in method, then **Test** and **Save**.
 4. Switch to **Browser**, expand your server, and press **View Data** on a table, or **Query Tool**

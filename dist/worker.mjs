@@ -4540,11 +4540,11 @@ function Types(options = {}) {
     }
     return string;
   }
-  function load(run2) {
-    return Promise.all([fetched(run2), named.length && names(run2)]);
+  function load(run3) {
+    return Promise.all([fetched(run3), named.length && names(run3)]);
   }
-  async function names(run2) {
-    const wanted = [...new Set(named.flatMap((x) => [x.to].concat(x.from || [])).filter((x) => typeof x === "string"))], list = wanted.map((x) => "'" + x.split(".").pop().replace(/'/g, "''") + "'").join(","), rows = await run2(
+  async function names(run3) {
+    const wanted = [...new Set(named.flatMap((x) => [x.to].concat(x.from || [])).filter((x) => typeof x === "string"))], list = wanted.map((x) => "'" + x.split(".").pop().replace(/'/g, "''") + "'").join(","), rows = await run3(
       "select t.oid::int, t.typarray::int as array, t.typdelim as delimiter, t.typname as name, n.nspname as schema, pg_catalog.pg_type_is_visible(t.oid) as visible from pg_catalog.pg_type t join pg_catalog.pg_namespace n on n.oid = t.typnamespace where t.typname in (" + list + ")"
     ), missing = [];
     wanted.forEach((x) => {
@@ -4557,8 +4557,8 @@ function Types(options = {}) {
     register(named.map((x) => ({ ...x, to: resolve(x.to), from: [].concat(x.from || []).map(resolve) })));
     named.forEach((x) => [x.to].concat(x.from || []).forEach((y) => own3.add(resolve(y))));
   }
-  function fetched(run2) {
-    return run2(
+  function fetched(run3) {
+    return run3(
       "select oid::int, typelem::int as element, typdelim as delimiter, typbasetype::int as base, typtype as kind from pg_catalog.pg_type where typtype = 'd' or (typcategory = 'A' and oid >= 16384)"
     ).then((rows) => rows.forEach(({ oid, element, delimiter, base, kind }) => {
       if (oid in parsers || oid in serializers)
@@ -4784,10 +4784,10 @@ function part(before, x, o, after2 = "") {
     o.dynamic = true;
   return isFragment(x) && x.strings === joinStrings ? joined(x.args[0], o, before, after2) : x instanceof Join ? joined(x, o, "", "") : x instanceof Builder ? helper(before, x, o) : isFragment(x) ? fragment(x, o) : x instanceof Identifier ? x.value : Array.isArray(x) && isFragment(x[0]) ? x.reduce((acc, x2) => acc + " " + fragment(x2, o), "") : value(x, o);
 }
-function joined(join2, o, before, after2) {
+function joined(join3, o, before, after2) {
   let text5 = "";
-  join2.items.forEach((item, i) => {
-    i > 0 && (text5 = spaced(text5, fragment(join2.separator, o)));
+  join3.items.forEach((item, i) => {
+    i > 0 && (text5 = spaced(text5, fragment(join3.separator, o)));
     text5 = spaced(text5, part("", item, o));
   });
   before && text5 && !/\s$/.test(before) && !/^\s/.test(text5) && (text5 = " " + text5);
@@ -5082,8 +5082,8 @@ function listened(channel) {
   return !!channel && channel.hasSubscribers;
 }
 function start(t, context4, fn) {
-  return typeof t.start.runStores === "function" ? t.start.runStores(context4, run2) : (t.start.publish(context4), run2());
-  function run2() {
+  return typeof t.start.runStores === "function" ? t.start.runStores(context4, run3) : (t.start.publish(context4), run3());
+  function run3() {
     try {
       return fn();
     } finally {
@@ -5659,7 +5659,7 @@ function Frames(onframe, shared = false, onerror = null) {
       if (broken)
         return;
       chunks.push(shared && (paused || owning) ? own3(x) : x);
-      run2();
+      run3();
     },
     paused() {
       return paused;
@@ -5677,7 +5677,7 @@ function Frames(onframe, shared = false, onerror = null) {
     },
     resume() {
       paused = false;
-      run2();
+      run3();
     }
   };
   function own3(x) {
@@ -5692,7 +5692,7 @@ function Frames(onframe, shared = false, onerror = null) {
     for (let i = 0; i < chunks.length; i++)
       owned.has(chunks[i]) || (chunks[i] = own3(chunks[i]));
   }
-  function run2() {
+  function run3() {
     if (running)
       return;
     running = true;
@@ -6729,7 +6729,7 @@ function Connection(ready, options, events) {
       x.columns = b ? b.columns : current.columns;
       x.formats = b ? b.formats : null;
       x.values = serialize(current.oids, built, current);
-      return run2(x, name4);
+      return run3(x, name4);
     }
     if (x.retried) {
       x.verify = true;
@@ -6751,7 +6751,7 @@ function Connection(ready, options, events) {
     }
     x.learn = true;
     x.values = typed ? serialize(built.oids, built, x.fresh || {}) : untyped(x, built);
-    run2(x, name4);
+    run3(x, name4);
   }
   function binaries(entry) {
     if (entry.binaryOf === entry.columns)
@@ -6787,7 +6787,7 @@ function Connection(ready, options, events) {
     parse(out, name4, text5, oids);
     x.parses.push(name4);
   }
-  function run2(x, name4) {
+  function run3(x, name4) {
     const mark = out.length;
     try {
       x.nosync ? (bind(out, x.portal, name4, x.values, void 0, x.formats || void 0), execute(out, x.portal, x.rows)) : run(out, x.portal, name4, x.values, x.rows, x.flushing, x.formats);
@@ -6850,12 +6850,12 @@ function Connection(ready, options, events) {
           x.statement.version++;
         }
         x.values = serialize(params, built, {});
-        return run2(x, "");
+        return run3(x, "");
       }
       const entry = x.entry;
       entry && (entry.oids = params, entry.columns = columns3, learned(entry, x.statement));
       x.values = serialize(params, built, entry || {});
-      run2(x, name4);
+      run3(x, name4);
     } catch (error2) {
       x.own = error2;
       x.batch ? (parse(out, "", refused), x.parses.push(""), abort(x)) : sync2(x, !!connection2.lease);
@@ -7767,15 +7767,15 @@ function Pool(options, types2) {
       const built = x.built;
       x.wire = { statement: statements.get(built, options.prepare && x.options.prepare !== false), built };
     });
-    const run3 = (c2) => (q.connection = c2, c2.batch(q, parts2), q.onwrite && q.onwrite());
-    place({ q, run: run3, typed: !typesLoaded && parts2.some((x) => unknown2(x.built.oids)) }, lease2);
+    const run4 = (c2) => (q.connection = c2, c2.batch(q, parts2), q.onwrite && q.onwrite());
+    place({ q, run: run4, typed: !typesLoaded && parts2.some((x) => unknown2(x.built.oids)) }, lease2);
   }
   function describeOnly(q, built, lease2) {
-    const statement2 = { name: "", text: built.text, oids: built.oids, columns: null }, run3 = (c2) => (q.connection = c2, c2.describe(statement2, built.oids, q).then(
+    const statement2 = { name: "", text: built.text, oids: built.oids, columns: null }, run4 = (c2) => (q.connection = c2, c2.describe(statement2, built.oids, q).then(
       ({ params, columns: columns3 }) => q.resolve({ string: built.text, types: params, name: "", columns: columns3 }),
       (error2) => q.reject(queryError(error2, q, options.debug))
     ), q.onwrite && q.onwrite());
-    lease2 ? run3(lease2.connection) : place({ run: run3, q, reject: (error2) => q.reject(queryError(error2, q, options.debug)) });
+    lease2 ? run4(lease2.connection) : place({ run: run4, q, reject: (error2) => q.reject(queryError(error2, q, options.debug)) });
   }
   function unbuilt(q, error2, lease2) {
     error2 = queryError(error2, q, options.debug);
@@ -7793,7 +7793,7 @@ function Pool(options, types2) {
     if (job.q && job.q.cancelled)
       return job.q.reject(queryError(Errors.generic("57014", "canceling statement due to user request"), job.q, options.debug));
     if (lease2) {
-      return lease2.connection.closed ? job.q.reject(queryError(lease2.connection.closed, job.q, options.debug)) : lease2.released ? job.q.reject(queryError(ended(lease2), job.q, options.debug)) : run2(lease2.connection, job);
+      return lease2.connection.closed ? job.q.reject(queryError(lease2.connection.closed, job.q, options.debug)) : lease2.released ? job.q.reject(queryError(ended(lease2), job.q, options.debug)) : run3(lease2.connection, job);
     }
     if (signal.aborted)
       return reject(job, Errors.connection("CONNECTION_DESTROYED", options, options.host[0], options.port[0]));
@@ -7801,7 +7801,7 @@ function Pool(options, types2) {
       return reject(job, copy2(failure.error));
     const c2 = waiting.length === 0 && pick(job);
     if (c2)
-      return run2(c2, job);
+      return run3(c2, job);
     waiting.push(wait(job));
     drain();
   }
@@ -7821,7 +7821,7 @@ function Pool(options, types2) {
   function started(job) {
     job.timer && (clearTimeout2(job.timer), job.timer = null);
   }
-  function run2(c2, job) {
+  function run3(c2, job) {
     started(job);
     hold(c2);
     if (job.run)
@@ -7836,7 +7836,7 @@ function Pool(options, types2) {
       if (!c2 && !copying(job))
         break;
       waiting.shift();
-      !c2 ? reject(job, Errors.generic("COPY_IN_PROGRESS", "You cannot execute queries during copy")) : job.lease ? grant(c2, job) : run2(c2, job);
+      !c2 ? reject(job, Errors.generic("COPY_IN_PROGRESS", "You cannot execute queries during copy")) : job.lease ? grant(c2, job) : run3(c2, job);
     }
     waiting.length && listened(channels.pool) && event("wait", null, { waiting: waiting.length });
     grow();
@@ -8158,7 +8158,7 @@ function Pool(options, types2) {
       return c2.close();
     idle(c2);
     while (waiting.length > connections.size + opening && usable(c2) && inflight(c2) < options.max_pipeline && plain3(waiting.peek()))
-      run2(c2, waiting.shift());
+      run3(c2, waiting.shift());
     waiting.length && !c2.lease && inflight(c2) < options.max_pipeline && drain();
     ending2 && waiting.length === 0 && finishing();
   }
@@ -8603,15 +8603,15 @@ function Subscribe(postgres2, options) {
         const done2 = transaction2;
         done2.end = x.end;
         transaction2 = null;
-        return run2(() => commit(done2));
+        return run3(() => commit(done2));
       }
       const at = transaction2 || {};
       info.lsn = at.lsn && lsnToString(at.lsn);
       info.time = at.time;
       info.xid = at.xid;
-      run2(() => handle(x, info));
+      run3(() => handle(x, info));
     }
-    function run2(fn) {
+    function run3(fn) {
       if (failed || stopped)
         return;
       if (queue) {
@@ -19347,7 +19347,7 @@ function toPublicError(error2) {
 }
 
 // src/shared/protocol.ts
-var VERSION = "0.1.3";
+var VERSION = "0.2.0";
 var TLS_MODES = ["verify-full", "verify-ca", "disable"];
 var COLORS = ["none", "blue", "green", "orange", "red", "purple"];
 var FOLDERS = ["tables", "views", "matviews", "foreign", "functions", "sequences"];
@@ -20961,6 +20961,61 @@ async function writeExclusive(path, text5) {
   }
 }
 
+// src/worker/hosts.ts
+import { execFile as execFile2 } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join as join2, dirname } from "node:path";
+var run2 = (executable, args) => new Promise((resolve, reject) => {
+  execFile2(executable, args, { timeout: 15e3, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (error2, stdout) => error2 ? reject(error2) : resolve(stdout));
+});
+function wslPath(distro, path) {
+  if (!distro || /[\\/\0]/.test(distro) || !path.startsWith("/") || /[\\\0]/.test(path) || path.split("/").some((part2) => part2 === ".." || part2 === ".")) throw new Error("Invalid WSL path");
+  return `\\\\wsl.localhost\\${distro}${path.replace(/\//g, "\\")}`;
+}
+function createWslHosts(options = {}) {
+  const platform = options.platform ?? process.platform;
+  const resources = process.resourcesPath ?? join2(dirname(process.execPath), "resources");
+  const cli = options.cli ?? join2(resources, "bin", "orca.exe");
+  const runner = options.runner ?? run2;
+  async function call2(args) {
+    if (!options.runner && !existsSync(cli)) throw new Error("Orca CLI not found");
+    const response = JSON.parse(await runner(cli, [...args, "--json"]));
+    if (!response.ok) throw new Error(response.error?.message ?? "Orca CLI failed");
+    return response.result;
+  }
+  return {
+    async list() {
+      if (platform !== "win32") return [];
+      const { environments } = await call2(["environment", "list"]);
+      const lists = await Promise.all(environments.filter((e) => e.orcadDeployment?.kind === "wsl").map(async (env) => {
+        const { worktrees, truncated } = await call2(["worktree", "list", "--environment", env.id, "--limit", "500"]);
+        if (truncated) throw new Error("WSL workspace list is incomplete");
+        return worktrees.filter((w) => !w.isArchived).map((w) => ({
+          id: `wsl:${env.id}:${w.id}`,
+          name: w.displayName,
+          branch: w.branch,
+          root: wslPath(env.orcadDeployment.distro, w.path),
+          environment: env.id,
+          worktree: w.id
+        }));
+      }));
+      return lists.flat();
+    },
+    async open(workspace, path) {
+      await call2(["file", "open", path, "--environment", workspace.environment, "--worktree", `id:${workspace.worktree}`]);
+    }
+  };
+}
+function focusedCandidate(items, context4) {
+  if (!context4) return null;
+  const branch = (b) => (b ?? "").replace(/^refs\/heads\//, "");
+  const both = items.filter((w) => w.name === context4.displayName && branch(w.branch) === branch(context4.branch));
+  const names = items.filter((w) => w.name === context4.displayName);
+  const branches = items.filter((w) => context4.branch && branch(w.branch) === branch(context4.branch));
+  const found = both.length ? both : names.length ? names : branches;
+  return found.length === 1 ? found[0] : null;
+}
+
 // src/worker/runtime.ts
 function statusText(connected) {
   return `PG: ${connected} open`;
@@ -21243,17 +21298,29 @@ function createRuntime(orca, deps = {}) {
       }
     })
   );
+  const wslHosts = deps.wslHosts ?? createWslHosts();
   const focusedWorkspace = async () => {
     const granted = orca.grantedCapabilities;
     if (!granted.includes("workspace:read") || !granted.includes("workspace:write")) throw new StudioError("permission_needed");
     const context4 = await orca.host.call("workspace.readContext");
-    const id = context4?.workspaceId;
-    if (!id) throw new StudioError("no_workspace");
+    if (!context4) throw new StudioError("no_workspace");
     const { workspaces } = await orca.host.call("workspace.list");
-    const row = workspaces.find((w) => w.id === id);
-    if (!row) throw new StudioError("no_workspace");
-    if (row.hostId !== null && row.hostId !== "local") throw new StudioError("workspace_unsupported");
-    return { id, root: row.path };
+    const direct2 = workspaces.find((w) => w.id === context4.workspaceId);
+    if (direct2) {
+      if (direct2.hostId !== null && direct2.hostId !== "local") throw new StudioError("workspace_unsupported");
+      return { id: direct2.id, root: direct2.path };
+    }
+    let remote;
+    try {
+      remote = await wslHosts.list();
+    } catch {
+      throw new StudioError("no_workspace");
+    }
+    const local = workspaces.filter((w) => w.hostId === null || w.hostId === "local").map((w) => ({ name: w.name, branch: w.branch, id: w.id, root: w.path }));
+    const selected = focusedCandidate([...local, ...remote], context4);
+    if (!selected) throw new StudioError("no_workspace");
+    if ("environment" in selected) return { id: selected.id, root: selected.root, remote: selected };
+    return { id: selected.id, root: selected.root };
   };
   orca.panels.handle(
     "pg.editor.open",
@@ -21271,7 +21338,8 @@ LIMIT 100;
       const stem = ref.kind === "relation" ? ref.name : ref.kind === "server" ? profile.name : ref.kind === "database" ? ref.db : ref.schema;
       const workspace = await focusedWorkspace();
       const path = await createQueryFile(workspace.root, stem, queryFileText(profile.name, databaseOf(ref), sql));
-      await orca.host.call("editor.open", { workspaceId: workspace.id, path });
+      if (workspace.remote) await wslHosts.open(workspace.remote, path);
+      else await orca.host.call("editor.open", { workspaceId: workspace.id, path });
       return { path };
     })
   );

@@ -1,6 +1,6 @@
 {
-  "name": "orca-postgres",
-  "version": "0.1.3",
+  "name": "postgres-studio-wsl",
+  "version": "0.2.0",
   "private": true,
   "description": "PostgreSQL Studio: a pgAdmin-style PostgreSQL client plugin for the Orca IDE",
   "license": "MIT",

@@ -23,8 +23,10 @@ import { splitStatements } from '../shared/splitter.ts'
 import { needsConfirm, readOnlyBypass } from '../shared/danger.ts'
 import { qualified, selectTop } from '../shared/sql.ts'
 import { createQueryFile, queryFileText } from './files.ts'
+import { createWslHosts, focusedCandidate, type WslHosts, type WslWorkspace } from './hosts.ts'
 
 export type RuntimeDeps = {
+  wslHosts?: WslHosts
   /** postgres.js; main.ts passes the real one, tests pass nothing or a fake. */
   driver?: Driver
   /** MSAL's PublicClientApplication factory; main.ts passes the real one. */
@@ -368,18 +370,26 @@ export function createRuntime(orca: OrcaWorkerApi, deps: RuntimeDeps = {}): Runt
     })
   )
 
-  /** The focused workspace's id and folder, when it is on this computer. */
-  const focusedWorkspace = async (): Promise<{ id: string; root: string }> => {
+  const wslHosts = deps.wslHosts ?? createWslHosts()
+  const focusedWorkspace = async (): Promise<{ id: string; root: string; remote?: WslWorkspace }> => {
     const granted = orca.grantedCapabilities
     if (!granted.includes('workspace:read') || !granted.includes('workspace:write')) throw new StudioError('permission_needed')
     const context = await orca.host.call('workspace.readContext')
-    const id = context?.workspaceId
-    if (!id) throw new StudioError('no_workspace')
+    if (!context) throw new StudioError('no_workspace')
     const { workspaces } = await orca.host.call('workspace.list')
-    const row = workspaces.find((w) => w.id === id)
-    if (!row) throw new StudioError('no_workspace')
-    if (row.hostId !== null && row.hostId !== 'local') throw new StudioError('workspace_unsupported')
-    return { id, root: row.path }
+    // A known local workspace id is definitive; SSH workspaces retain upstream's refusal.
+    const direct = workspaces.find((w) => w.id === context.workspaceId)
+    if (direct) {
+      if (direct.hostId !== null && direct.hostId !== 'local') throw new StudioError('workspace_unsupported')
+      return { id: direct.id, root: direct.path }
+    }
+    let remote: WslWorkspace[]
+    try { remote = await wslHosts.list() } catch { throw new StudioError('no_workspace') }
+    const local = workspaces.filter((w) => w.hostId === null || w.hostId === 'local').map((w) => ({ name: w.name, branch: w.branch, id: w.id, root: w.path }))
+    const selected = focusedCandidate([...local, ...remote], context)
+    if (!selected) throw new StudioError('no_workspace')
+    if ('environment' in selected) return { id: selected.id, root: selected.root, remote: selected as WslWorkspace }
+    return { id: selected.id, root: selected.root }
   }
 
   orca.panels.handle('pg.editor.open', (input) =>
@@ -401,7 +411,8 @@ export function createRuntime(orca: OrcaWorkerApi, deps: RuntimeDeps = {}): Runt
       const stem = ref.kind === 'relation' ? ref.name : ref.kind === 'server' ? profile.name : ref.kind === 'database' ? ref.db : ref.schema
       const workspace = await focusedWorkspace()
       const path = await createQueryFile(workspace.root, stem, queryFileText(profile.name, databaseOf(ref), sql))
-      await orca.host.call('editor.open', { workspaceId: workspace.id, path })
+      if (workspace.remote) await wslHosts.open(workspace.remote, path)
+      else await orca.host.call('editor.open', { workspaceId: workspace.id, path })
       return { path }
     })
   )

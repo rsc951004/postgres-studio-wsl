@@ -357,3 +357,26 @@ test('every connection: DELETE/UPDATE without WHERE need confirming, unless the 
   assert.equal(driverCalls, 1, 'with the setting off it goes on to connect')
   await off.deactivate()
 })
+
+test('WSL Query Tool and View Data create files and open them on the selected WSL worktree', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pgstudio-wsl-'))
+  const opened: string[] = []
+  const remote = { id: 'wsl:test', name: 'feature', branch: 'refs/heads/feature', root, environment: 'wsl:ubuntu', worktree: 'worktree' }
+  const host = mockHost({ results: {
+    'secrets.protection': { status: 'os-keyring' },
+    'workspace.readContext': { workspaceId: 'remote-id', displayName: 'feature', branch: 'feature', terminals: [] },
+    'workspace.list': { workspaces: [], truncated: false }
+  } })
+  const worker = await mountWorker({ default: (orca: OrcaWorkerApi) => createRuntime(orca, { wslHosts: {
+    list: async () => [remote], open: async (selected, path) => { assert.equal(selected, remote); opened.push(path) }
+  } }) }, { host })
+  try {
+    const saved = await worker.request('pg.profiles.save', { profile: GOOD as never, password: PASSWORD })
+    assert.ok(saved.ok)
+    if (!saved.ok) return
+    for (const mode of ['query', 'data'] as const) assert.ok((await worker.request('pg.editor.open', { id: saved.data.id, ref: TABLE, mode })).ok)
+    assert.deepEqual(opened, ['.pgstudio/orders-1.pgsql', '.pgstudio/orders-2.pgsql'])
+    assert.match(readFileSync(join(root, opened[1]!), 'utf8'), /SELECT \* FROM public\.orders/)
+    assert.deepEqual(host.callsOf('editor.open'), [])
+  } finally { await worker.deactivate(); rmSync(root, { recursive: true, force: true }) }
+})

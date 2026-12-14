@@ -1,16 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
-  "id": "postgres-studio",
-  "name": "PostgreSQL Studio",
-  "version": "0.1.3",
+  "id": "postgres-studio-wsl",
+  "name": "PostgreSQL Studio WSL",
+  "version": "0.2.0",
   "description": "A pgAdmin-style PostgreSQL client for Orca: object browser and Query Tool, with username/password and Microsoft Entra ID sign-in. Secure by default.",
   "author": {
-    "name": "atherrehan",
-    "url": "https://github.com/atherrehan"
+    "name": "rsc951004",
+    "url": "https://github.com/rsc951004"
   },
-  "repository": "https://github.com/atherrehan/orca-postgres",
-  "homepage": "https://github.com/atherrehan/orca-postgres",
+  "repository": "https://github.com/rsc951004/postgres-studio-wsl",
+  "homepage": "https://github.com/rsc951004/postgres-studio-wsl",
   "license": "MIT",
   "icon": "assets/icon.png",
   "cover": {
