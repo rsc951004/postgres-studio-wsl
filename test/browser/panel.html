@@ -1,0 +1,45 @@
+<!doctype html><html><head><link rel="stylesheet" href="/ui/panel.css"></head><body><main id="app"></main><pre id="result">RUNNING</pre>
+<script>
+const listeners = {}; let delay = false; let release;
+const persisted = new Map();
+window.orca = { storage: { get: async key => persisted.get(key) ?? null, set: async (key,value) => { persisted.set(key, structuredClone(value)) }, delete: async key => { persisted.delete(key) } }, plugin: {
+ on(name, fn) { listeners[name] = fn },
+ request(name) {
+  if (name === 'pg.profiles.list' && delay) { delay = false; return new Promise(resolve => { release = () => resolve([]) }) }
+  if (name === 'pg.state') return Promise.resolve({ version: 'test', connected: 0, browser: 0, tabs: 0, keyring: 'os-keyring' })
+  if (name === 'pg.profiles.list' || name === 'pg.browser.connected') return Promise.resolve([])
+  if (name === 'pg.auth.info') return Promise.resolve({ browserConfigured: false })
+  throw Error('Unexpected request ' + name)
+ }
+} };
+const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+(async () => {
+ try {
+  await import('/dist/panel.js'); await tick();
+  [...document.querySelectorAll('button')].find(b => b.textContent === 'Connections').click(); await tick();
+  delay = true; listeners['pg.changed']({ reason: 'profiles' }); await tick();
+  [...document.querySelectorAll('button')].find(b => b.textContent === '+ Add').click();
+  const name = document.querySelector('.form input[type=text]'); name.value = 'draft'; name.dispatchEvent(new Event('input')); name.focus();
+  const groups = [...document.querySelectorAll('.form .group')];
+  const entraHidden = getComputedStyle(groups[1]).display === 'none';
+  const auth = document.querySelector('.form select');
+  auth.value = 'entra'; auth.dispatchEvent(new Event('change'));
+  const switched = getComputedStyle(groups[0]).display === 'none' && getComputedStyle(groups[1]).display !== 'none';
+  auth.value = 'password'; auth.dispatchEvent(new Event('change'));
+  const password = document.querySelector('.form input[type=password]'); password.value = 'test-secret'; password.focus();
+  listeners['pg.changed']({ reason: 'profiles' });
+  listeners['pg.changed']({ reason: 'connections' });
+  release(); await tick();
+  const retained = name.isConnected && name.value === 'draft' && password.value === 'test-secret' && document.activeElement === password;
+  const passwordNeverStored = !JSON.stringify([...persisted]).includes('test-secret');
+  document.querySelector('#app').replaceChildren();
+  await import('/dist/panel.js?remount=1'); await tick(); await tick();
+  const restoredName = document.querySelector('.form input[type=text]');
+  const restoredPassword = document.querySelector('.form input[type=password]');
+  const restored = restoredName?.value === 'draft' && restoredPassword?.value === '' && document.querySelector('.form-message').textContent.includes('re-enter');
+  [...document.querySelectorAll('button')].find(b => b.textContent === 'Cancel').click(); await tick();
+  const cleared = !persisted.has('connection-form-draft-v1');
+  document.getElementById('result').textContent = JSON.stringify({ retained, entraHidden, switched, passwordNeverStored, restored, cleared });
+ } catch (e) { document.getElementById('result').textContent = 'ERROR ' + e.stack }
+})();
+</script></body></html>

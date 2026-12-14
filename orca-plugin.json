@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "postgres-studio-wsl",
   "name": "PostgreSQL Studio WSL",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A pgAdmin-style PostgreSQL client for Orca: object browser and Query Tool, with username/password and Microsoft Entra ID sign-in. Secure by default.",
   "author": {
     "name": "rsc951004",

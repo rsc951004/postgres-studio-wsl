@@ -24,12 +24,14 @@ and other Entra-protected servers).
 | **Sign-in** | Username and password (remembered in your OS keyring, or asked each time). Microsoft Entra ID through the **Azure CLI** (`az login`) or **browser sign-in** with MFA. |
 | **Secure transport** | TLS with full certificate and host-name checks by default; your own CA certificate is supported. |
 
+Unsaved connection forms are saved in the plugin’s local storage so they can be restored after a panel reload. The draft contains the non-password fields and is deleted on Save or Cancel; typed passwords are never stored in the draft and must be re-entered after a reload.
+
 ## Getting started
 
 1. Install it from GitHub (in Windows PowerShell):
 
    ```powershell
-   & "$env:LOCALAPPDATA\Programs\orca\resources\bin\orca.exe" plugin install rsc951004/postgres-studio-wsl@v0.2.0
+   & "$env:LOCALAPPDATA\Programs\orca\resources\bin\orca.exe" plugin install rsc951004/postgres-studio-wsl@v0.2.1
    ```
 
    Orca lists the requested access; approve it to enable the plugin. Needs Orca 1.4.276 or later.

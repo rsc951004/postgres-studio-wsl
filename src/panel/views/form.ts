@@ -19,7 +19,10 @@ export type FormActions = {
   save(profile: ProfileDraft, password: string | null | undefined): Promise<Result<ProfileView>>
   test(draft: ProfileDraft, password: string | undefined): Promise<Result<ConnectionTest>>
   done(): void
+  changed(state: FormState): void
 }
+
+export type FormState = { values: string[]; checks: boolean[]; forget: boolean; caOpen: boolean }
 
 export type FormContext = { keyringOk: boolean; browserConfigured: boolean }
 
@@ -29,7 +32,7 @@ const TLS_OPTIONS: { value: TlsMode; label: string }[] = [
   { value: 'disable', label: 'Disable TLS (insecure)' }
 ]
 
-export function profileForm(existing: ProfileView | null, ctx: FormContext, actions: FormActions): HTMLElement {
+export function profileForm(existing: ProfileView | null, ctx: FormContext, actions: FormActions, restored?: FormState): HTMLElement {
   const entra = existing?.auth.kind === 'entra' ? existing.auth : null
   const name = input('text', existing?.name ?? '', { maxlength: '64', placeholder: 'e.g. Local dev' })
   const host = input('text', existing?.host ?? 'localhost', { maxlength: '253' })
@@ -172,7 +175,7 @@ export function profileForm(existing: ProfileView | null, ctx: FormContext, acti
     })
   }, 'btn primary')
 
-  return el('section', { className: 'form' }, [
+  const section = el('section', { className: 'form' }, [
     el('h2', { text: existing ? `Edit ${existing.name}` : 'New connection' }),
     field('Name', name),
     field('Host', host, 'Host name or IP address only.'),
@@ -191,4 +194,27 @@ export function profileForm(existing: ProfileView | null, ctx: FormContext, acti
     el('div', { className: 'actions' }, [testButton, saveButton, button('Cancel', () => actions.done())]),
     message
   ])
+  // Explicit allowlist: password is never included in the stored draft.
+  const fields = [name, host, port, database, user, authKind, source, scope, customScope, tlsMode, caPem, color]
+  const checks = [remember.box, readOnly.box, production.box]
+  const details = section.querySelector('details')!
+  if (restored) {
+    fields.forEach((field, i) => { if (typeof restored.values?.[i] === 'string') field.value = restored.values[i]! })
+    checks.forEach((field, i) => { if (typeof restored.checks?.[i] === 'boolean') field.checked = restored.checks[i]! })
+    forget = restored.forget === true
+    if (forget) { password.placeholder = ''; forgetButton?.remove() }
+    details.open = restored.caOpen === true
+    sync()
+    show('muted', 'Draft restored. For security, re-enter any password you typed.')
+  }
+  const snapshot = (): void => actions.changed({ values: fields.map((field) => field.value), checks: checks.map((field) => field.checked), forget, caOpen: details.open })
+  const changed = (): void => { if (section.isConnected) snapshot() }
+  for (const field of [...fields, ...checks]) {
+    field.addEventListener('input', changed)
+    field.addEventListener('change', changed)
+  }
+  details.addEventListener('toggle', changed)
+  forgetButton?.addEventListener('click', changed)
+  snapshot()
+  return section
 }

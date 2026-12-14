@@ -393,3 +393,8 @@ details summary {
 .server > .ask {
   padding: 2px 4px 4px 22px;
 }
+
+/* Author display rules must not override the HTML hidden attribute. */
+[hidden] {
+  display: none !important;
+}

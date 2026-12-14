@@ -1,6 +1,6 @@
 {
   "name": "postgres-studio-wsl",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "PostgreSQL Studio: a pgAdmin-style PostgreSQL client plugin for the Orca IDE",
   "license": "MIT",
@@ -18,7 +18,8 @@
     "audit:static": "node scripts/audit.mjs",
     "dev": "orca plugin dev watch .",
     "check": "npm run audit:static && npm run typecheck && npm run verify-build && node scripts/notices.mjs --check && npm run test && npm run validate",
-    "notices": "node scripts/notices.mjs"
+    "notices": "node scripts/notices.mjs",
+    "test:panel": "node test/browser/panel-test.mjs"
   },
   "dependencies": {
     "@azure/msal-node": "7.2.4",

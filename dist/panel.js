@@ -81,7 +81,7 @@ var TLS_OPTIONS = [
   { value: "verify-ca", label: "Verify certificate only" },
   { value: "disable", label: "Disable TLS (insecure)" }
 ];
-function profileForm(existing, ctx, actions) {
+function profileForm(existing, ctx, actions, restored) {
   const entra = existing?.auth.kind === "entra" ? existing.auth : null;
   const name = input("text", existing?.name ?? "", { maxlength: "64", placeholder: "e.g. Local dev" });
   const host = input("text", existing?.host ?? "localhost", { maxlength: "253" });
@@ -201,7 +201,7 @@ function profileForm(existing, ctx, actions) {
       else showError(result.error);
     });
   }, "btn primary");
-  return el("section", { className: "form" }, [
+  const section = el("section", { className: "form" }, [
     el("h2", { text: existing ? `Edit ${existing.name}` : "New connection" }),
     field("Name", name),
     field("Host", host, "Host name or IP address only."),
@@ -220,6 +220,37 @@ function profileForm(existing, ctx, actions) {
     el("div", { className: "actions" }, [testButton, saveButton, button("Cancel", () => actions.done())]),
     message
   ]);
+  const fields = [name, host, port, database, user, authKind, source, scope, customScope, tlsMode, caPem, color];
+  const checks = [remember.box, readOnly.box, production.box];
+  const details = section.querySelector("details");
+  if (restored) {
+    fields.forEach((field2, i) => {
+      if (typeof restored.values?.[i] === "string") field2.value = restored.values[i];
+    });
+    checks.forEach((field2, i) => {
+      if (typeof restored.checks?.[i] === "boolean") field2.checked = restored.checks[i];
+    });
+    forget = restored.forget === true;
+    if (forget) {
+      password.placeholder = "";
+      forgetButton?.remove();
+    }
+    details.open = restored.caOpen === true;
+    sync();
+    show2("muted", "Draft restored. For security, re-enter any password you typed.");
+  }
+  const snapshot = () => actions.changed({ values: fields.map((field2) => field2.value), checks: checks.map((field2) => field2.checked), forget, caOpen: details.open });
+  const changed = () => {
+    if (section.isConnected) snapshot();
+  };
+  for (const field2 of [...fields, ...checks]) {
+    field2.addEventListener("input", changed);
+    field2.addEventListener("change", changed);
+  }
+  details.addEventListener("toggle", changed);
+  forgetButton?.addEventListener("click", changed);
+  snapshot();
+  return section;
 }
 
 // src/panel/views/list.ts
@@ -654,7 +685,20 @@ function objectBrowser(profiles, connected, actions) {
 var root = document.getElementById("app");
 var REQUEST_TIMEOUT = 6e4;
 var view = "browser";
+var revision = 0;
 var footer = el("footer", { className: "muted small" });
+var DRAFT_KEY = "connection-form-draft-v1";
+var draftWrites = Promise.resolve();
+function saveDraft(value) {
+  draftWrites = draftWrites.catch(() => void 0).then(() => value === null ? orca.storage.delete(DRAFT_KEY) : orca.storage.set(DRAFT_KEY, value));
+  void draftWrites.catch(() => {
+    const message = root?.querySelector(".form-message");
+    if (message) {
+      message.className = "form-message error";
+      message.textContent = "Draft could not be saved for recovery. Keep this panel open.";
+    }
+  });
+}
 async function safely(request) {
   try {
     return await request;
@@ -703,14 +747,18 @@ async function load() {
     ]);
     return { profiles, connected, ctx: { keyringOk: state?.keyring === "os-keyring", browserConfigured: auth.browserConfigured } };
   } catch {
-    show(el("p", { className: "error", text: "Could not reach the plugin worker." }));
     return null;
   }
 }
 async function renderBrowser() {
   view = "browser";
+  const current = ++revision;
   const data = await load();
-  if (!data) return;
+  if (current !== revision) return;
+  if (!data) {
+    show(el("p", { className: "error", text: "Could not reach the plugin worker." }));
+    return;
+  }
   show(
     tabs("browser"),
     objectBrowser(data.profiles, data.connected, {
@@ -727,8 +775,13 @@ async function renderBrowser() {
 }
 async function renderList() {
   view = "connections";
+  const current = ++revision;
   const data = await load();
-  if (!data) return;
+  if (current !== revision) return;
+  if (!data) {
+    show(el("p", { className: "error", text: "Could not reach the plugin worker." }));
+    return;
+  }
   show(
     tabs("connections"),
     connectionList(data.profiles, {
@@ -743,14 +796,19 @@ async function renderList() {
     footer
   );
 }
-function renderForm(existing, ctx) {
+function renderForm(existing, ctx, restored) {
   view = "form";
+  ++revision;
   show(
     profileForm(existing, ctx, {
       save: (profile, password) => safely(orca.plugin.request("pg.profiles.save", password === void 0 ? { profile } : { profile, password })),
       test: (draft, password) => safely(orca.plugin.request("pg.profiles.test", password ? { draft, password } : { draft }, { timeoutMs: REQUEST_TIMEOUT })),
-      done: () => void renderList()
-    })
+      done: () => {
+        saveDraft(null);
+        void renderList();
+      },
+      changed: (state) => saveDraft({ id: existing?.id ?? null, state })
+    }, restored)
   );
 }
 orca.plugin.on("pg.changed", ({ reason }) => {
@@ -762,4 +820,25 @@ orca.plugin.on("pg.changed", ({ reason }) => {
   else if (view === "connections") void renderList();
 });
 orca.plugin.on("pg.signin", (event) => signInListeners.get(event.profileId)?.(event.ok, event.message));
-void renderBrowser();
+async function start() {
+  const current = ++revision;
+  let draft = null;
+  try {
+    draft = await orca.storage.get(DRAFT_KEY);
+  } catch {
+  }
+  if (current !== revision) return;
+  if (draft && (draft.id === null || typeof draft.id === "string") && Array.isArray(draft.state?.values) && Array.isArray(draft.state?.checks)) {
+    const data = await load();
+    if (current !== revision) return;
+    if (data) {
+      const existing = draft.id === null ? null : data.profiles.find((profile) => profile.id === draft.id);
+      if (existing !== void 0) {
+        renderForm(existing, data.ctx, draft.state);
+        return;
+      }
+    }
+  }
+  void renderBrowser();
+}
+void start();

@@ -1,0 +1,37 @@
+<!doctype html><html><body><pre id="result">RUNNING</pre><script>
+const store = new Map();
+window.bridge = { storage: {
+ get: async key => store.get(key) ?? null,
+ set: async (key, value) => { store.set(key, structuredClone(value)) },
+ delete: async key => { store.delete(key) }
+}, plugin: {
+ on() {}, request: async name => {
+  if (name === 'pg.state') return { version: 'test', connected: 0, browser: 0, tabs: 0, keyring: 'os-keyring' };
+  if (name === 'pg.profiles.list' || name === 'pg.browser.connected') return [];
+  if (name === 'pg.auth.info') return { browserConfigured: false };
+  throw Error('Unexpected request');
+ }
+} };
+const tick = () => new Promise(resolve => setTimeout(resolve, 40));
+async function mount() {
+ const frame = document.createElement('iframe');
+ frame.srcdoc = `<main id="app"></main><script>window.orca=parent.bridge<\/script><script type="module" src="/dist/panel.js"><\/script>`;
+ document.body.append(frame); await tick(); await tick(); return frame;
+}
+(async () => {
+ try {
+  let frame = await mount(); let doc = frame.contentDocument;
+  [...doc.querySelectorAll('button')].find(b => b.textContent === 'Connections').click(); await tick();
+  [...doc.querySelectorAll('button')].find(b => b.textContent === '+ Add').click();
+  const name = doc.querySelector('.form input[type=text]'); name.value='survives-frame-removal'; name.dispatchEvent(new Event('input', { bubbles:true }));
+  const password = doc.querySelector('.form input[type=password]'); password.value='never-persist-this'; password.dispatchEvent(new Event('input', { bubbles:true }));
+  await tick(); const passwordNeverStored = !JSON.stringify([...store]).includes('never-persist-this');
+  frame.remove(); frame = await mount(); doc = frame.contentDocument;
+  const restored = doc.querySelector('.form input[type=text]')?.value === 'survives-frame-removal';
+  const passwordBlank = doc.querySelector('.form input[type=password]')?.value === '';
+  [...doc.querySelectorAll('button')].find(b => b.textContent === 'Cancel').click(); await tick();
+  const cleared = !store.has('connection-form-draft-v1');
+  document.getElementById('result').textContent = JSON.stringify({restored,passwordBlank,passwordNeverStored,cleared});
+ } catch(e) { document.getElementById('result').textContent = 'ERROR '+e.stack }
+})();
+</script></body></html>

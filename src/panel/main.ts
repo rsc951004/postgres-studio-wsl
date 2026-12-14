@@ -3,7 +3,7 @@
 import type { PublicError } from '../shared/errors.ts'
 import type { ProfileView, Result, StudioState } from '../shared/protocol.ts'
 import { el } from './dom.ts'
-import { profileForm, type FormContext } from './views/form.ts'
+import { profileForm, type FormContext, type FormState } from './views/form.ts'
 import { connectionList, signInListeners } from './views/list.ts'
 import { objectBrowser } from './views/tree.ts'
 
@@ -11,7 +11,20 @@ const root = document.getElementById('app')
 const REQUEST_TIMEOUT = 60_000
 type View = 'browser' | 'connections' | 'form'
 let view: View = 'browser'
+// Ignore completed requests for a view the user has already left or refreshed.
+let revision = 0
 const footer = el('footer', { className: 'muted small' })
+const DRAFT_KEY = 'connection-form-draft-v1'
+let draftWrites: Promise<void> = Promise.resolve()
+function saveDraft(value: { id: string | null; state: FormState } | null): void {
+  // Serialize writes so an old keystroke cannot overwrite a newer one or resurrect a closed form.
+  draftWrites = draftWrites.catch(() => undefined).then(() => value === null ? orca.storage.delete(DRAFT_KEY) : orca.storage.set(DRAFT_KEY, value))
+  void draftWrites.catch(() => {
+    const message = root?.querySelector<HTMLElement>('.form-message')
+    if (message) { message.className = 'form-message error'; message.textContent = 'Draft could not be saved for recovery. Keep this panel open.' }
+  })
+}
+
 
 async function safely<T>(request: Promise<Result<T>>): Promise<Result<T>> {
   try {
@@ -67,15 +80,19 @@ async function load(): Promise<{ profiles: ProfileView[]; ctx: FormContext; conn
     ])
     return { profiles, connected, ctx: { keyringOk: state?.keyring === 'os-keyring', browserConfigured: auth.browserConfigured } }
   } catch {
-    show(el('p', { className: 'error', text: 'Could not reach the plugin worker.' }))
     return null
   }
 }
 
 async function renderBrowser(): Promise<void> {
   view = 'browser'
+  const current = ++revision
   const data = await load()
-  if (!data) return
+  if (current !== revision) return
+  if (!data) {
+    show(el('p', { className: 'error', text: 'Could not reach the plugin worker.' }))
+    return
+  }
   show(
     tabs('browser'),
     objectBrowser(data.profiles, data.connected, {
@@ -95,8 +112,13 @@ async function renderBrowser(): Promise<void> {
 
 async function renderList(): Promise<void> {
   view = 'connections'
+  const current = ++revision
   const data = await load()
-  if (!data) return
+  if (current !== revision) return
+  if (!data) {
+    show(el('p', { className: 'error', text: 'Could not reach the plugin worker.' }))
+    return
+  }
   show(
     tabs('connections'),
     connectionList(data.profiles, {
@@ -113,16 +135,18 @@ async function renderList(): Promise<void> {
   )
 }
 
-function renderForm(existing: ProfileView | null, ctx: FormContext): void {
+function renderForm(existing: ProfileView | null, ctx: FormContext, restored?: FormState): void {
   view = 'form'
+  ++revision
   show(
     profileForm(existing, ctx, {
       save: (profile, password) =>
         safely(orca.plugin.request('pg.profiles.save', password === undefined ? { profile } : { profile, password })),
       test: (draft, password) =>
         safely(orca.plugin.request('pg.profiles.test', password ? { draft, password } : { draft }, { timeoutMs: REQUEST_TIMEOUT })),
-      done: () => void renderList()
-    })
+      done: () => { saveDraft(null); void renderList() },
+      changed: (state) => saveDraft({ id: existing?.id ?? null, state })
+    }, restored)
   )
 }
 
@@ -136,4 +160,19 @@ orca.plugin.on('pg.changed', ({ reason }) => {
   else if (view === 'connections') void renderList()
 })
 orca.plugin.on('pg.signin', (event) => signInListeners.get(event.profileId)?.(event.ok, event.message))
-void renderBrowser()
+async function start(): Promise<void> {
+  const current = ++revision
+  let draft: { id: string | null; state: FormState } | null = null
+  try { draft = await orca.storage.get(DRAFT_KEY) as { id: string | null; state: FormState } | null } catch { /* Storage is optional if unavailable. */ }
+  if (current !== revision) return
+  if (draft && (draft.id === null || typeof draft.id === 'string') && Array.isArray(draft.state?.values) && Array.isArray(draft.state?.checks)) {
+    const data = await load()
+    if (current !== revision) return
+    if (data) {
+      const existing = draft.id === null ? null : data.profiles.find((profile) => profile.id === draft!.id)
+      if (existing !== undefined) { renderForm(existing, data.ctx, draft.state); return }
+    }
+  }
+  void renderBrowser()
+}
+void start()
